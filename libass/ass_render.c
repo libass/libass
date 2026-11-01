@@ -79,6 +79,7 @@ static void text_info_done(TextInfo* text_info)
 static bool render_context_init(RenderContext *state, ASS_Renderer *priv)
 {
     state->renderer = priv;
+    state->scratch_buffer = (ASS_ScratchBuffer) {0};
 
     if (!text_info_init(&state->text_info))
         return false;
@@ -91,6 +92,7 @@ static bool render_context_init(RenderContext *state, ASS_Renderer *priv)
 
 static void render_context_done(RenderContext *state)
 {
+    ass_aligned_free(state->scratch_buffer.buffer);
     ass_rasterizer_done(&state->rasterizer);
 
     if (state->shaper)
@@ -3438,6 +3440,13 @@ ASS_Image *ass_render_frame(ASS_Renderer *priv, ASS_Track *track,
 
     if (track->parser_priv->prune_delay >= 0)
         ass_prune_events(track, now - track->parser_priv->prune_delay);
+
+    // Avoid keeping oversized scratch buffers around forever
+    ASS_ScratchBuffer *scratch = &priv->state.scratch_buffer;
+    if (scratch->capacity > SCRATCH_BUFFER_MAX_SIZE) {
+        ass_aligned_free(scratch->buffer);
+        *scratch = (ASS_ScratchBuffer) {0};
+    }
 
     return priv->images_root;
 }
