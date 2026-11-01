@@ -33,6 +33,9 @@
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
 #pragma intrinsic(_BitScanReverse)
+#ifdef _WIN64
+#pragma intrinsic(_BitScanReverse64)
+#endif
 #endif
 
 #include "ass.h"
@@ -108,18 +111,22 @@ void *ass_try_realloc_array(void *ptr, size_t nmemb, size_t size);
     (errno = 0, (ptr) = ass_try_realloc_array(ptr, count, sizeof(*ptr)), !errno)
 
 // Return floor(log2(n)); n must be nonzero.
-static inline int ass_ilog2(uint32_t n)
+static inline int ass_ilog2(size_t n)
 {
 #if defined(__GNUC__) || defined(__clang__)
-    return __builtin_clz(n) ^ 31;
+    return sizeof(unsigned long long) * CHAR_BIT - 1 - __builtin_clzll(n);
 #elif defined(_MSC_VER)
     unsigned long res;
+#ifdef _WIN64
+    _BitScanReverse64(&res, n);
+#else
     _BitScanReverse(&res, n);
+#endif
     return res;
 #else
     int res = 0;
-    for (int ord = 16; ord; ord /= 2)
-        if (n >= ((uint32_t) 1 << ord)) {
+    for (int ord = sizeof(n) * CHAR_BIT / 2; ord; ord /= 2)
+        if (n >= ((size_t) 1 << ord)) {
             res += ord;
             n >>= ord;
         }
