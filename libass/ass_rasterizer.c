@@ -20,35 +20,11 @@
 #include "ass_compat.h"
 
 #include <assert.h>
-#ifdef _MSC_VER
-#include <intrin.h>
-#pragma intrinsic(_BitScanReverse)
-#endif
 
 #include "ass_utils.h"
 #include "ass_outline.h"
 #include "ass_rasterizer.h"
 
-
-
-static inline int ilog2(uint32_t n)
-{
-#if defined(__GNUC__) || defined(__clang__)
-    return __builtin_clz(n) ^ 31;
-#elif defined(_MSC_VER)
-    unsigned long res;
-    _BitScanReverse(&res, n);
-    return res;
-#else
-    int res = 0;
-    for (int ord = 16; ord; ord /= 2)
-        if (n >= ((uint32_t) 1 << ord)) {
-            res += ord;
-            n >>= ord;
-        }
-    return res;
-#endif
-}
 
 
 bool ass_rasterizer_init(const BitmapEngine *engine, RasterizerData *rst, int outline_error)
@@ -186,7 +162,7 @@ static bool add_line(RasterizerData *rst, ASS_Vector pt0, ASS_Vector pt1)
     int32_t abs_x = x < 0 ? -x : x;
     int32_t abs_y = y < 0 ? -y : y;
     uint32_t max_ab = (abs_x > abs_y ? abs_x : abs_y);
-    int shift = 30 - ilog2(max_ab);
+    int shift = 30 - ass_ilog2(max_ab);
     max_ab <<= shift + 1;
     line->a *= 1 << shift;
     line->b *= 1 << shift;
@@ -693,14 +669,14 @@ static bool rasterizer_fill_level(const BitmapEngine *engine, RasterizerData *rs
     size_t n_next0[2], n_next1[2];
     int winding1[2] = { winding[0], winding[1] };
     if (width > height) {
-        width = 1 << ilog2(width - 1);
+        width = 1 << ass_ilog2(width - 1);
         width1 -= width;
         buf1 += width;
         polyline_split_horz(line, n_lines,
                             dst0, n_next0, dst1, n_next1,
                             winding1, (int32_t) width << 6);
     } else {
-        height = 1 << ilog2(height - 1);
+        height = 1 << ass_ilog2(height - 1);
         height1 -= height;
         buf1 += height * stride;
         polyline_split_vert(line, n_lines,
