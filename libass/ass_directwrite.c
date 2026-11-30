@@ -143,6 +143,7 @@ static HRESULT STDMETHODCALLTYPE FallbackLogTextRenderer_DrawGlyphRun(
 
     hr = IDWriteFontCollection_GetFontFromFontFace(font_coll, glyphRun->fontFace,
                                                    font);
+    IDWriteFontCollection_Release(font_coll);
     if (FAILED(hr))
         return E_FAIL;
 
@@ -313,6 +314,7 @@ static bool init_font_private_stream(FontPrivate *priv)
     }
 
     hr = IDWriteFontFileLoader_CreateStreamFromKey(loader, refKey, keySize, &stream);
+    IDWriteFontFileLoader_Release(loader);
     if (FAILED(hr) || !stream) {
         IDWriteFontFile_Release(file);
         return false;
