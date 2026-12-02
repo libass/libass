@@ -831,9 +831,9 @@ void ass_font_clear(ASS_Font *font)
  * \brief Convert glyph into ASS_Outline according to decoration flags
  **/
 bool ass_get_glyph_outline(ASS_Outline *outline, int32_t *advance,
-                           FT_Face face, unsigned flags)
+                           FT_Face face, FT_Face primary_face, unsigned flags)
 {
-    int32_t y_scale = face->size->metrics.y_scale;
+    int32_t y_scale = primary_face->size->metrics.y_scale;
     int32_t adv = face->glyph->advance.x;
     if (flags & DECO_ROTATE)
         adv = d16_to_d6(face->glyph->linearVertAdvance);
@@ -842,7 +842,7 @@ bool ass_get_glyph_outline(ASS_Outline *outline, int32_t *advance,
     int n_lines = 0;
     int32_t line_y[2][2];
     if (adv > 0 && (flags & DECO_UNDERLINE)) {
-        TT_Postscript *ps = FT_Get_Sfnt_Table(face, ft_sfnt_post);
+        TT_Postscript *ps = FT_Get_Sfnt_Table(primary_face, ft_sfnt_post);
         if (ps && ps->underlinePosition <= 0 && ps->underlineThickness > 0) {
             int64_t pos  = ((int64_t) ps->underlinePosition  * y_scale + 0x8000) >> 16;
             int64_t size = ((int64_t) ps->underlineThickness * y_scale + 0x8000) >> 16;
@@ -855,7 +855,7 @@ bool ass_get_glyph_outline(ASS_Outline *outline, int32_t *advance,
         }
     }
     if (adv > 0 && (flags & DECO_STRIKETHROUGH)) {
-        TT_OS2 *os2 = FT_Get_Sfnt_Table(face, FT_SFNT_OS2);
+        TT_OS2 *os2 = FT_Get_Sfnt_Table(primary_face, FT_SFNT_OS2);
         if (os2 && os2->yStrikeoutPosition >= 0 && os2->yStrikeoutSize > 0) {
             int64_t pos  = ((int64_t) os2->yStrikeoutPosition * y_scale + 0x8000) >> 16;
             int64_t size = ((int64_t) os2->yStrikeoutSize     * y_scale + 0x8000) >> 16;
@@ -887,7 +887,7 @@ bool ass_get_glyph_outline(ASS_Outline *outline, int32_t *advance,
         TT_OS2 *os2 = FT_Get_Sfnt_Table(face, FT_SFNT_OS2);
         int64_t desc = 0;
         if (os2) {
-            desc = ((int64_t) os2->sTypoDescender * y_scale + 0x8000) >> 16;
+            desc = ((int64_t) os2->sTypoDescender * face->size->metrics.y_scale + 0x8000) >> 16;
             if (llabs(desc) > 2 * OUTLINE_MAX)
                 goto fail;
         }
