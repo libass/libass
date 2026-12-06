@@ -57,9 +57,18 @@ static char *cfstr2buf(CFStringRef string)
     } else {
         size_t len = CFStringGetLength(string);
         CFIndex buf_len = CFStringGetMaximumSizeForEncoding(len, encoding);
+        if (buf_len < 0)
+            return NULL;
+        // CFStringGetMaximumSizeForEncoding excludes the terminating NUL,
+        // which must still fit into the buffer given to CFStringGetCString
+        buf_len++;
         char *buf = malloc(buf_len);
-        if (buf)
-            CFStringGetCString(string, buf, buf_len, encoding);
+        if (!buf)
+            return NULL;
+        if (!CFStringGetCString(string, buf, buf_len, encoding)) {
+            free(buf);
+            return NULL;
+        }
         return buf;
     }
 }
