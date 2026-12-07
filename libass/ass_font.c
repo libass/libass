@@ -442,8 +442,10 @@ read_stream_font(FT_Stream stream, unsigned long offset, unsigned char *buffer,
 {
     ASS_FontStream *font = (ASS_FontStream *)stream->descriptor.pointer;
 
-    font->func(font->priv, buffer, offset, count);
-    return count;
+    // FreeType passes count == 0 to seek; zero signals success there
+    if (!count)
+        return 0;
+    return font->func(font->priv, buffer, offset, count);
 }
 
 static void
