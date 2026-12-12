@@ -1261,8 +1261,13 @@ size_t ass_outline_construct(void *key, void *value, void *priv)
             if (!ass_drawing_parse(&v->outline[0], &bbox, text, render_priv->library))
                 return 1;
 
-            v->advance = bbox.x_max - bbox.x_min;
-            v->asc = bbox.y_max - bbox.y_min;
+            // A drawing with no control points at all leaves bbox exactly as
+            // rectangle_reset() set it up, and drawing coordinates are not
+            // restricted to OUTLINE_MAX, so the extents can exceed int32_t.
+            int64_t advance = (int64_t) bbox.x_max - bbox.x_min;
+            int64_t asc = (int64_t) bbox.y_max - bbox.y_min;
+            v->advance = FFMINMAX(advance, 0, INT32_MAX);
+            v->asc = FFMINMAX(asc, 0, INT32_MAX);
             v->desc = 0;
             break;
         }
