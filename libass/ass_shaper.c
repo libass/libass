@@ -814,6 +814,8 @@ static void shape_fribidi(ASS_Shaper *shaper, GlyphInfo *glyphs, size_t len)
     // update indexes
     for (i = 0; i < len; i++) {
         GlyphInfo *info = glyphs + i;
+        if (!info->font)
+            continue;
         FT_Face face = info->font->faces[info->face_index];
         info->symbol = shaper->event_text[i];
         info->glyph_index = ass_font_index_magic(face, shaper->event_text[i]);
