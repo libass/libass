@@ -30,6 +30,8 @@
 #include "ass_utils.h"
 #include "ass_string.h"
 
+#define SCRATCH_BUFFER_ALIGNMENT 32
+
 // Fallbacks
 #ifndef HAVE_STRDUP
 char *ass_strdup_fallback(const char *str)
@@ -77,6 +79,23 @@ void ass_aligned_free(void *ptr)
 {
     if (ptr)
         free(*((void **)ptr - 1));
+}
+
+void *ass_scratch_alloc(ASS_ScratchBuffer *scratch, size_t size)
+{
+    if (scratch->capacity < size) {
+        size_t capacity = 4096;
+        while (capacity < size && capacity <= SIZE_MAX / 2)
+            capacity *= 2;
+        capacity = FFMAX(capacity, size);
+        void *buffer = ass_aligned_alloc(SCRATCH_BUFFER_ALIGNMENT, capacity, false);
+        if (!buffer)
+            return NULL;
+        ass_aligned_free(scratch->buffer);
+        scratch->buffer = buffer;
+        scratch->capacity = capacity;
+    }
+    return scratch->buffer;
 }
 
 /**
