@@ -2443,6 +2443,83 @@ static double restore_blur(int qblur)
     return sigma * sigma;
 }
 
+// Limit culling to the filter sizes handled here; larger filters use the
+// original composite path. Gaussian r2 is variance in bitmap pixels squared.
+#define CULL_MAX_BLUR_R2 256
+// Maximum number of edge-blur passes.
+#define CULL_MAX_BE 7
+
+int ass_be_padding(int be);
+
+// Shadow offsets are in 1/64 pixel units; round the magnitude up to pixels.
+static inline int subpixel_abs_ceil(int32_t x)
+{
+    int64_t abs_x = x < 0 ? -(int64_t) x : x;
+    return (int) ((abs_x + 63) >> 6);
+}
+
+static bool bitmap_may_hit_frame(const Bitmap *bm, ASS_Vector pos,
+                                 int64_t xpad, int64_t ypad,
+                                 int frame_w, int frame_h)
+{
+    if (!bm || !bm->buffer || frame_w <= 0 || frame_h <= 0)
+        return false;
+
+    int64_t left = (int64_t) pos.x + bm->left - xpad;
+    int64_t top = (int64_t) pos.y + bm->top - ypad;
+    int64_t right = (int64_t) pos.x + bm->left + bm->w + xpad;
+    int64_t bottom = (int64_t) pos.y + bm->top + bm->h + ypad;
+    return left < frame_w && right > 0 && top < frame_h && bottom > 0;
+}
+
+// Test without modifying the original bitmap references or cache key.
+static bool run_may_hit_frame(const CombinedBitmapInfo *info,
+                              int64_t xpad, int64_t ypad,
+                              int frame_w, int frame_h)
+{
+    for (size_t j = 0; j < info->bitmap_count; j++) {
+        const BitmapRef *ref = &info->bitmaps[j];
+        if (bitmap_may_hit_frame(ref->bm, ref->pos, xpad, ypad, frame_w, frame_h) ||
+            bitmap_may_hit_frame(ref->bm_o, ref->pos_o, xpad, ypad, frame_w, frame_h))
+            return true;
+    }
+    return false;
+}
+
+// Cull only after rasterization has established the run's subpixel origin
+// and glyph positions. Culling earlier can change the reference glyph.
+static void cull_combined_run(RenderContext *state, CombinedBitmapInfo *info)
+{
+    FilterDesc *f = &info->filter;
+
+    // Collision handling may move the event into the frame later.
+    if (state->detect_collisions || !info->bitmap_count)
+        return;
+    ASS_Renderer *renderer = state->renderer;
+    // Retain the original composite when any unfiltered bitmap is visible.
+    if (run_may_hit_frame(info, 0, 0, renderer->width, renderer->height))
+        return;
+
+    double r2x = restore_blur(f->blur_x), r2y = restore_blur(f->blur_y);
+    if (!(r2x >= 0 && r2x <= CULL_MAX_BLUR_R2 &&
+          r2y >= 0 && r2y <= CULL_MAX_BLUR_R2) ||
+        f->be < 0 || f->be > CULL_MAX_BE)
+        return;
+
+    // Compute conservative filter and shadow extents once per run.
+    int be_pad = ass_be_padding(f->be);
+    int64_t xpad = ass_blur_padding(r2x) + be_pad;
+    int64_t ypad = ass_blur_padding(r2y) + be_pad;
+    if (f->flags & FILTER_NONZERO_SHADOW) {
+        xpad += subpixel_abs_ceil(f->shadow.x);
+        ypad += subpixel_abs_ceil(f->shadow.y);
+    }
+
+    // Drop the complete run only if no bitmap can affect the visible frame.
+    if (!run_may_hit_frame(info, xpad, ypad, renderer->width, renderer->height))
+        info->bitmap_count = 0;
+}
+
 // Convert glyphs to bitmaps, combine them, apply blur, generate shadows.
 static void render_and_combine_glyphs(RenderContext *state,
                                       double device_x, double device_y)
@@ -2568,6 +2645,7 @@ static void render_and_combine_glyphs(RenderContext *state,
 
     for (int i = 0; i < nb_bitmaps; i++) {
         CombinedBitmapInfo *info = &combined_info[i];
+        cull_combined_run(state, info);
         if (!info->bitmap_count) {
             free(info->bitmaps);
             continue;
