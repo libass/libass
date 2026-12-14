@@ -46,9 +46,6 @@ jobs:
             # Crash Tests detect (false?) leaks in Fontconfig, and
             # various regression test fail, assumed due to older deps
             skip_tests: yes
-          # MacOS Intel
-          - os: macos-15-intel
-            cc: clang
           # MacOS arm64
           - os: macos-15
             cc: clang
