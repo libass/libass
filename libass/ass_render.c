@@ -2443,6 +2443,169 @@ static double restore_blur(int qblur)
     return sigma * sigma;
 }
 
+// Limit culling to the filter sizes handled here; larger filters use the
+// original composite path. Gaussian r2 is variance in bitmap pixels squared.
+#define CULL_MAX_BLUR_R2 256
+// Maximum number of edge-blur passes.
+#define CULL_MAX_BE 7
+// Keep small, partly visible composites intact to preserve cache reuse.
+// This is an empirical threshold in bitmap references, not characters.
+#define CULL_SHORT_RUN_LIMIT 16
+
+int ass_be_padding(int be);
+
+// Shadow offsets are in 1/64 pixel units; round the magnitude up to pixels.
+static inline int subpixel_abs_ceil(int32_t x)
+{
+    int64_t abs_x = x < 0 ? -(int64_t) x : x;
+    return (int) ((abs_x + 63) >> 6);
+}
+
+static bool bitmap_may_hit_frame(const Bitmap *bm, ASS_Vector pos,
+                                 int64_t xpad, int64_t ypad,
+                                 int frame_w, int frame_h)
+{
+    if (!bm || !bm->buffer || frame_w <= 0 || frame_h <= 0)
+        return false;
+
+    int64_t left = (int64_t) pos.x + bm->left - xpad;
+    int64_t top = (int64_t) pos.y + bm->top - ypad;
+    int64_t right = (int64_t) pos.x + bm->left + bm->w + xpad;
+    int64_t bottom = (int64_t) pos.y + bm->top + bm->h + ypad;
+    return left < frame_w && right > 0 && top < frame_h && bottom > 0;
+}
+
+// Test without modifying the original bitmap references or cache key.
+static bool run_may_hit_frame(const CombinedBitmapInfo *info,
+                              int64_t xpad, int64_t ypad,
+                              int frame_w, int frame_h)
+{
+    for (size_t j = 0; j < info->bitmap_count; j++) {
+        const BitmapRef *ref = &info->bitmaps[j];
+        if (bitmap_may_hit_frame(ref->bm, ref->pos, xpad, ypad, frame_w, frame_h) ||
+            bitmap_may_hit_frame(ref->bm_o, ref->pos_o, xpad, ypad, frame_w, frame_h))
+            return true;
+    }
+    return false;
+}
+
+static inline void rectangle_combine(ASS_Rect *rect, const Bitmap *bm, ASS_Vector pos);
+
+// Make the new rectangle's edges congruent to the original edges modulo
+// the sampling/dither period. Only the remainder of the removed extent is needed
+// as zero padding, not the full offscreen area.
+static void cull_phase_padding(const ASS_Rect *full, const ASS_Rect *kept,
+                               uint32_t mx, uint32_t my,
+                               ASS_Vector *lt, ASS_Vector *rb)
+{
+    if (kept->x_min >= kept->x_max || kept->y_min >= kept->y_max)
+        return;
+    lt->x = (uint32_t) ((int64_t) kept->x_min - full->x_min) & mx;
+    lt->y = (uint32_t) ((int64_t) kept->y_min - full->y_min) & my;
+    rb->x = (uint32_t) ((int64_t) full->x_max - kept->x_max) & mx;
+    rb->y = (uint32_t) ((int64_t) full->y_max - kept->y_max) & my;
+}
+
+// Cull only after rasterization has established the run's subpixel origin
+// and glyph positions. Culling earlier can change the reference glyph.
+static void cull_combined_run(RenderContext *state, CombinedBitmapInfo *info)
+{
+    FilterDesc *f = &info->filter;
+    // Reset phase padding even when culling is skipped; FilterDesc is reused.
+    f->cull_pad_lt = f->cull_pad_rb = (ASS_Vector){0, 0};
+    f->cull_pad_o_lt = f->cull_pad_o_rb = (ASS_Vector){0, 0};
+
+    // Collision handling may move the event into the frame later.
+    if (state->detect_collisions || !info->bitmap_count)
+        return;
+    ASS_Renderer *renderer = state->renderer;
+    // For short runs with a visible unfiltered bitmap, reuse the full
+    // composite without computing the filter extents.
+    bool short_run = info->bitmap_count <= CULL_SHORT_RUN_LIMIT;
+    if (short_run && run_may_hit_frame(info, 0, 0,
+                                      renderer->width, renderer->height))
+        return;
+
+    double r2x = restore_blur(f->blur_x), r2y = restore_blur(f->blur_y);
+    if (!(r2x >= 0 && r2x <= CULL_MAX_BLUR_R2 &&
+          r2y >= 0 && r2y <= CULL_MAX_BLUR_R2) ||
+        f->be < 0 || f->be > CULL_MAX_BE)
+        return;
+
+    // Compute conservative filter and shadow extents once per run.
+    int be_pad = ass_be_padding(f->be);
+    int64_t xpad = ass_blur_padding(r2x) + be_pad;
+    int64_t ypad = ass_blur_padding(r2y) + be_pad;
+    if (f->flags & FILTER_NONZERO_SHADOW) {
+        xpad += subpixel_abs_ceil(f->shadow.x);
+        ypad += subpixel_abs_ceil(f->shadow.y);
+    }
+
+    // Retain a short run if even its filtered pixels may be visible.
+    // Discard it only when none of its bitmaps can contribute to the frame.
+    if (short_run) {
+        if (!run_may_hit_frame(info, xpad, ypad,
+                               renderer->width, renderer->height))
+            info->bitmap_count = 0;
+        return;
+    }
+
+    // Fill and outline have independent bitmap bounds and blur origins.
+    ASS_Rect full, full_o, kept, kept_o;
+    rectangle_reset(&full);
+    rectangle_reset(&full_o);
+    rectangle_reset(&kept);
+    rectangle_reset(&kept_o);
+    size_t n = 0;
+    int x = INT_MAX, y = INT_MAX;
+    bool changed = false;
+    for (size_t j = 0; j < info->bitmap_count; j++) {
+        BitmapRef ref = info->bitmaps[j];
+        if (ref.bm)
+            rectangle_combine(&full, ref.bm, ref.pos);
+        if (ref.bm_o)
+            rectangle_combine(&full_o, ref.bm_o, ref.pos_o);
+        if (ref.bm && !bitmap_may_hit_frame(ref.bm, ref.pos, xpad, ypad,
+                                            renderer->width, renderer->height)) {
+            ref.bm = NULL;
+            changed = true;
+        }
+        if (ref.bm_o && !bitmap_may_hit_frame(ref.bm_o, ref.pos_o, xpad, ypad,
+                                              renderer->width, renderer->height)) {
+            ref.bm_o = NULL;
+            changed = true;
+        }
+        if (!ref.bm && !ref.bm_o)
+            continue;
+        if (ref.bm)
+            rectangle_combine(&kept, ref.bm, ref.pos);
+        if (ref.bm_o)
+            rectangle_combine(&kept_o, ref.bm_o, ref.pos_o);
+        info->bitmaps[n++] = ref;
+        x = FFMIN(x, ref.pos.x);
+        y = FFMIN(y, ref.pos.y);
+    }
+    if (!changed)
+        return;
+    info->bitmap_count = n;
+    if (!n)
+        return;
+    // The following cache lookup uses positions relative to this origin.
+    info->x = x;
+    info->y = y;
+    // Use the same Gaussian-blur condition as ass_synth_blur().
+    if (r2x > 0.001 || r2y > 0.001) {
+        uint32_t mx = ass_blur_phase_mask(r2x);
+        uint32_t my = ass_blur_phase_mask(r2y);
+        // Match the fill/outline filtering conditions in ass_composite_construct().
+        if (!(f->flags & FILTER_NONZERO_BORDER) || (f->flags & FILTER_BORDER_STYLE_3))
+            cull_phase_padding(&full, &kept, mx, my,
+                               &f->cull_pad_lt, &f->cull_pad_rb);
+        cull_phase_padding(&full_o, &kept_o, mx, my,
+                           &f->cull_pad_o_lt, &f->cull_pad_o_rb);
+    }
+}
+
 // Convert glyphs to bitmaps, combine them, apply blur, generate shadows.
 static void render_and_combine_glyphs(RenderContext *state,
                                       double device_x, double device_y)
@@ -2568,6 +2731,7 @@ static void render_and_combine_glyphs(RenderContext *state,
 
     for (int i = 0; i < nb_bitmaps; i++) {
         CombinedBitmapInfo *info = &combined_info[i];
+        cull_combined_run(state, info);
         if (!info->bitmap_count) {
             free(info->bitmaps);
             continue;
@@ -2668,7 +2832,26 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
     }
 
     int bord = ass_be_padding(k->filter.be);
-    if (!bord && n_bm == 1) {
+    // Restore the original blur phase with zero-filled composite padding.
+    // The fill and outline rectangles may require different padding.
+    if (n_bm) {
+        rect.x_min -= k->filter.cull_pad_lt.x;
+        rect.y_min -= k->filter.cull_pad_lt.y;
+        rect.x_max += k->filter.cull_pad_rb.x;
+        rect.y_max += k->filter.cull_pad_rb.y;
+    }
+    if (n_bm_o) {
+        rect_o.x_min -= k->filter.cull_pad_o_lt.x;
+        rect_o.y_min -= k->filter.cull_pad_o_lt.y;
+        rect_o.x_max += k->filter.cull_pad_o_rb.x;
+        rect_o.y_max += k->filter.cull_pad_o_rb.y;
+    }
+    // A direct bitmap copy cannot supply the additional zero padding.
+    bool pad = k->filter.cull_pad_lt.x || k->filter.cull_pad_lt.y ||
+               k->filter.cull_pad_rb.x || k->filter.cull_pad_rb.y;
+    bool pad_o = k->filter.cull_pad_o_lt.x || k->filter.cull_pad_o_lt.y ||
+                 k->filter.cull_pad_o_rb.x || k->filter.cull_pad_o_rb.y;
+    if (!bord && !pad && n_bm == 1) {
         ass_copy_bitmap(&render_priv->engine, &v->bm, last->bm);
         v->bm.left += last->pos.x;
         v->bm.top  += last->pos.y;
@@ -2693,7 +2876,7 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
                                             src->w, src->h);
         }
     }
-    if (!bord && n_bm_o == 1) {
+    if (!bord && !pad_o && n_bm_o == 1) {
         ass_copy_bitmap(&render_priv->engine, &v->bm_o, last_o->bm_o);
         v->bm_o.left += last_o->pos_o.x;
         v->bm_o.top  += last_o->pos_o.y;

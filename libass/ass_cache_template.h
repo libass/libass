@@ -123,6 +123,13 @@ START(filter, filter_desc)
     GENERIC(int, blur_x)
     GENERIC(int, blur_y)
     VECTOR(shadow)
+    // Extra zero padding in whole bitmap pixels: left/top and right/bottom
+    // for fill, then outline (_o). Different phase padding can produce
+    // different filtered pixels, so include it in the composite cache key.
+    VECTOR(cull_pad_lt)
+    VECTOR(cull_pad_rb)
+    VECTOR(cull_pad_o_lt)
+    VECTOR(cull_pad_o_rb)
 END(FilterDesc)
 
 // describes glyph bitmap reference
