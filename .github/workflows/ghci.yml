@@ -60,10 +60,9 @@ jobs:
             # https://gitlab.freedesktop.org/freetype/freetype/-/work_items/1480
             art_binwrap: 'leaks --atExit -exclude hvf_init_axis_coordinates --'
             jobname_suffix: leaks
-          # Add a Windows build (MinGW-gcc via MSYS2) with no extras
           - os: windows-latest
-            msystem: MINGW64
-            cc: gcc
+            msystem: CLANG64
+            cc: clang
             shell: 'msys2 {0}'
           - os: windows-latest
             msystem: UCRT64
@@ -155,7 +154,7 @@ jobs:
               pre="$MINGW_PACKAGE_PREFIX"
               pacman --noconfirm -S \
                       automake autoconf libtool nasm make \
-                      $pre-pkg-config $pre-gcc \
+                      $pre-pkg-config "$pre-${{ matrix.cc }}" \
                       $pre-fribidi $pre-freetype $pre-harfbuzz $pre-fontconfig \
                       $pre-libpng
               ;;
