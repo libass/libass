@@ -2088,7 +2088,7 @@ static bool parse_events(RenderContext *state, ASS_Event *event)
             break;
 
         // face could have been changed in get_next_char
-        if (!state->font)
+        if (!state->font && !drawing_text.str)
             goto fail;
 
         if (text_info->length >= text_info->max_glyphs) {
@@ -2142,7 +2142,7 @@ static bool parse_events(RenderContext *state, ASS_Event *event)
         info->bold = state->bold;
         info->italic = state->italic;
         info->flags = state->flags;
-        if (info->font->desc.vertical && code >= VERTICAL_LOWER_BOUND)
+        if (info->font && info->font->desc.vertical && code >= VERTICAL_LOWER_BOUND)
             info->flags |= DECO_ROTATE;
         info->frx = state->frx;
         info->fry = state->fry;
