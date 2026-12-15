@@ -104,6 +104,12 @@ PKG_CHECK_MODULES([FRIBIDI], [fribidi >= 0.19.1], [
     LIBS="$LIBS $FRIBIDI_LIBS"
 ])
 
+PKG_CHECK_MODULES([UTF8PROC], [libutf8proc], [
+    pkg_requires="libutf8proc, ${pkg_requires}"
+    CFLAGS="$CFLAGS $UTF8PROC_CFLAGS"
+    LIBS="$LIBS $UTF8PROC_LIBS"
+])
+
 PKG_CHECK_MODULES([HARFBUZZ], [harfbuzz >= 1.2.3], [
     pkg_requires="harfbuzz >= 1.2.3, ${pkg_requires}"
     CFLAGS="$CFLAGS $HARFBUZZ_CFLAGS"
