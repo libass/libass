@@ -149,20 +149,20 @@ jobs:
             macos-*)
               #brew update
               brew install autoconf automake libtool nasm pkg-config \
-                           harfbuzz freetype fribidi fontconfig
+                           harfbuzz freetype fribidi fontconfig utf8proc
               ;;
             windows-*)
               pre="$MINGW_PACKAGE_PREFIX"
               pacman --noconfirm -S \
                       automake autoconf libtool nasm make \
                       $pre-pkg-config $pre-gcc \
-                      $pre-fribidi $pre-freetype $pre-harfbuzz $pre-fontconfig \
+                      $pre-fribidi $pre-freetype $pre-harfbuzz $pre-fontconfig $pre-libutf8proc \
                       $pre-libpng
               ;;
             alpine:*)
               apk add nasm ${{ matrix.cc }} musl-dev \
                       make automake autoconf libtool pkgconf \
-                      fontconfig-dev freetype-dev fribidi-dev harfbuzz-dev \
+                      fontconfig-dev freetype-dev fribidi-dev harfbuzz-dev utf8proc-dev \
                       libpng-dev
               ;;
             oldlibs)
@@ -175,7 +175,7 @@ jobs:
               sudo apt-get install -y --no-install-recommends \
                    autoconf automake make libtool \
                    libfontconfig1-dev libfreetype6-dev libfribidi-dev \
-                   libharfbuzz-dev nasm ${{ matrix.cc }} \
+                   libharfbuzz-dev libutf8proc-dev nasm ${{ matrix.cc }} \
                    libpng-dev libubsan"$ubver" libasan"$asver"
               ;;
           esac

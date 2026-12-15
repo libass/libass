@@ -108,6 +108,7 @@ jobs:
             fribidi
             harfbuzz
             libpng
+            libutf8proc
             meson
             nasm
             ninja
@@ -147,12 +148,12 @@ jobs:
         run: |
           case "${{ matrix.config.os }}" in
             macos-*)
-              brew install nasm ninja pkg-config meson
+              brew install nasm ninja pkg-config meson utf8proc
               ;;
             ubuntu-*)
               sudo apt-get update
               sudo apt-get install ninja-build meson build-essential pkg-config nasm \
-                libfreetype-dev libfontconfig-dev libharfbuzz-dev libfribidi-dev \
+                libfreetype-dev libfontconfig-dev libharfbuzz-dev libfribidi-dev libutf8proc-dev \
               ;;
           esac
 
@@ -215,7 +216,7 @@ jobs:
         run: |
           # muon's style lint uses git
           apk add nasm ${{ matrix.cc }} musl-dev muon samurai \
-                  freetype-dev fribidi-dev harfbuzz-dev \
+                  freetype-dev fribidi-dev harfbuzz-dev utf8proc-dev \
                   fontconfig-dev libpng-dev git
 
       - name: checkout code
@@ -277,7 +278,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
                   autoconf automake make libtool \
                   libfontconfig1-dev libfreetype6-dev libfribidi-dev \
-                  libharfbuzz-dev nasm ${{ matrix.cc }} \
+                  libharfbuzz-dev libutf8proc-dev nasm ${{ matrix.cc }} \
                   libpng-dev meson ninja-build
 
       - name: checkout code
