@@ -667,7 +667,8 @@ static unsigned font_attributes_similarity(ASS_FontInfo *a, ASS_FontInfo *req)
         a_weight += 120;
 
     // Assign score for weight mismatch
-    score += (73 * ABS(a_weight - req->weight)) / 256;
+    // \b accepts any weight >= 100, so the product can exceed 32 bits
+    score += (73 * (int64_t) ABS(a_weight - req->weight)) / 256;
 
     return score;
 }
