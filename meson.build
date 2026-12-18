@@ -105,6 +105,8 @@ deps += dependency(
     default_options: ['docs=false', 'tests=false'],
 )
 
+deps += dependency('libutf8proc', default_options: ['tests=disabled'])
+
 harfbuzz_options = [
     'tests=disabled',
     'cairo=disabled',

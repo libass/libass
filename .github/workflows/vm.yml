@@ -70,7 +70,7 @@ jobs:
             os_version: r151058
             # errors by default, but illumos has spec-incompliant iconv (const vs restrict)
             CC: 'gcc -Wno-error=incompatible-pointer-types'
-            confenv: 'PKG_CONFIG_PATH=/opt/ooce/lib/64/pkgconfig'
+            confenv: 'PKG_CONFIG_PATH=/opt/ooce/lib/64/pkgconfig:/opt/local/lib/pkgconfig LDFLAGS=-Wl,-R,/opt/local/lib'
             ART_REG_SKIP: 'font_nonunicode'
 
     env:
@@ -131,14 +131,14 @@ jobs:
               sudo pkgin -y install \
                   mozilla-rootcerts-openssl git nasm \
                   autoconf automake libtool-base pkg-config \
-                  freetype fribidi harfbuzz fontconfig png
+                  freetype fribidi harfbuzz fontconfig png utf8proc
               ;;
             freebsd)
               # Using system compiler
               sudo pkg -o ASSUME_ALWAYS_YES=yes install \
                 git nasm ca_root_nss \
                 autoconf automake libtool pkgconf \
-                freetype2 fribidi harfbuzz fontconfig png
+                freetype2 fribidi harfbuzz fontconfig png utf8proc
               ;;
             openbsd)
               # while OpenBSD natively uses doas,
@@ -148,14 +148,14 @@ jobs:
                 git nasm libtool \
                 autoconf-"$AUTOCONF_VERSION"p0 \
                 automake-"$AUTOMAKE_VERSION" \
-                fribidi harfbuzz libunibreak png
+                fribidi harfbuzz libunibreak png libutf8proc
               ;;
             haiku)
               pkgman install -y \
                 git nasm gcc make pkgconfig \
                 libtool autoconf automake \
                 freetype_devel fribidi_devel harfbuzz_devel \
-                fontconfig_devel libunibreak_devel libpng16_devel
+                fontconfig_devel libunibreak_devel libpng16_devel libutf8proc_devel
               ;;
             omnios)
               # "ooce" extra packages are not in regular search paths.
@@ -172,6 +172,13 @@ jobs:
                 pkg:/ooce/library/fontconfig \
                 pkg:/ooce/library/pango \
                 pkg:/ooce/library/libpng
+
+              # Use the signed illumos pkgsrc collection for utf8proc.
+              bootstrap=bootstrap-trunk-x86_64-20261028.tar.gz
+              curl -fLsS -o "$bootstrap" "https://pkgsrc.smartos.org/packages/SmartOS/bootstrap/$bootstrap"
+              test "$(/bin/digest -a sha256 "$bootstrap")" = 6b238d7504f22dcae5ec1a1063c329fa2a9de6664923c21d361a7a2ee03864b0 || exit 1
+              sudo tar -zxpf "$bootstrap" -C /
+              sudo /opt/local/bin/pkgin -y install utf8proc
               ;;
           esac
 
