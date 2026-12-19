@@ -2469,29 +2469,6 @@ static void render_and_combine_glyphs(RenderContext *state,
             continue;
 
         for (; info; info = info->next) {
-            int flags = 0;
-            if (info->border_style == 3)
-                flags |= FILTER_BORDER_STYLE_3;
-            if (info->border_x || info->border_y)
-                flags |= FILTER_NONZERO_BORDER;
-            if (info->shadow_x || info->shadow_y)
-                flags |= FILTER_NONZERO_SHADOW;
-            if (flags & FILTER_NONZERO_SHADOW &&
-                (info->effect_type == EF_KARAOKE_KF ||
-                 info->effect_type == EF_KARAOKE_KO ||
-                 _a(info->c[0]) != 0xFF ||
-                 info->border_style == 3))
-                flags |= FILTER_FILL_IN_SHADOW;
-            if (!(flags & FILTER_NONZERO_BORDER) &&
-                !(flags & FILTER_FILL_IN_SHADOW))
-                flags &= ~FILTER_NONZERO_SHADOW;
-            if ((flags & FILTER_NONZERO_BORDER &&
-                 _a(info->c[0]) == 0 &&
-                 _a(info->c[1]) == 0 &&
-                 info->fade == 0) ||
-                info->border_style == 3)
-                flags |= FILTER_FILL_IN_BORDER;
-
             if (new_run) {
                 if (nb_bitmaps >= text_info->max_bitmaps) {
                     size_t new_size = 2 * text_info->max_bitmaps;
@@ -2510,6 +2487,29 @@ static void render_and_combine_glyphs(RenderContext *state,
                 current_info->effect_type = info->effect_type;
                 current_info->effect_timing = info->effect_timing;
                 current_info->leftmost_x = OUTLINE_MAX;
+
+                int flags = 0;
+                if (info->border_style == 3)
+                    flags |= FILTER_BORDER_STYLE_3;
+                if (info->border_x || info->border_y)
+                    flags |= FILTER_NONZERO_BORDER;
+                if (info->shadow_x || info->shadow_y)
+                    flags |= FILTER_NONZERO_SHADOW;
+                if (flags & FILTER_NONZERO_SHADOW &&
+                    (info->effect_type == EF_KARAOKE_KF ||
+                     info->effect_type == EF_KARAOKE_KO ||
+                     _a(info->c[0]) != 0xFF ||
+                     info->border_style == 3))
+                    flags |= FILTER_FILL_IN_SHADOW;
+                if (!(flags & FILTER_NONZERO_BORDER) &&
+                    !(flags & FILTER_FILL_IN_SHADOW))
+                    flags &= ~FILTER_NONZERO_SHADOW;
+                if ((flags & FILTER_NONZERO_BORDER &&
+                     _a(info->c[0]) == 0 &&
+                     _a(info->c[1]) == 0 &&
+                     info->fade == 0) ||
+                    info->border_style == 3)
+                    flags |= FILTER_FILL_IN_BORDER;
 
                 FilterDesc *filter = &current_info->filter;
                 filter->flags = flags;
@@ -2545,7 +2545,8 @@ static void render_and_combine_glyphs(RenderContext *state,
             info->pos.x = double_to_d6(device_x + d6_to_double(info->pos.x) * render_priv->par_scale_x);
             info->pos.y = double_to_d6(device_y) + info->pos.y;
             get_bitmap_glyph(state, info, &current_info->leftmost_x, &pos, &pos_o,
-                             &offset, !current_info->bitmap_count, flags);
+                             &offset, !current_info->bitmap_count,
+                             current_info->filter.flags);
 
             if (!info->bm && !info->bm_o)
                 continue;
