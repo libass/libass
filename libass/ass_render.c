@@ -839,14 +839,9 @@ static ASS_Image *render_text(RenderContext *state)
         if (!info->bm_o)
             continue;
 
-        if ((info->effect_type == EF_KARAOKE_KO)
-                && (info->effect_timing <= 0)) {
-            // do nothing
-        } else {
-            tail =
-                render_glyph(state, info->bm_o, info->x, info->y, info->c[2],
-                             0, 1000000, tail, IMAGE_TYPE_OUTLINE, info->image);
-        }
+        tail =
+            render_glyph(state, info->bm_o, info->x, info->y, info->c[2],
+                         0, 1000000, tail, IMAGE_TYPE_OUTLINE, info->image);
     }
 
     for (unsigned i = 0; i < n_bitmaps; i++) {
@@ -2463,29 +2458,6 @@ static void render_and_combine_glyphs(RenderContext *state,
             continue;
 
         for (; info; info = info->next) {
-            int flags = 0;
-            if (info->border_style == 3)
-                flags |= FILTER_BORDER_STYLE_3;
-            if (info->border_x || info->border_y)
-                flags |= FILTER_NONZERO_BORDER;
-            if (info->shadow_x || info->shadow_y)
-                flags |= FILTER_NONZERO_SHADOW;
-            if (flags & FILTER_NONZERO_SHADOW &&
-                (info->effect_type == EF_KARAOKE_KF ||
-                 info->effect_type == EF_KARAOKE_KO ||
-                 _a(info->c[0]) != 0xFF ||
-                 info->border_style == 3))
-                flags |= FILTER_FILL_IN_SHADOW;
-            if (!(flags & FILTER_NONZERO_BORDER) &&
-                !(flags & FILTER_FILL_IN_SHADOW))
-                flags &= ~FILTER_NONZERO_SHADOW;
-            if ((flags & FILTER_NONZERO_BORDER &&
-                 _a(info->c[0]) == 0 &&
-                 _a(info->c[1]) == 0 &&
-                 info->fade == 0) ||
-                info->border_style == 3)
-                flags |= FILTER_FILL_IN_BORDER;
-
             if (new_run) {
                 if (nb_bitmaps >= text_info->max_bitmaps) {
                     size_t new_size = 2 * text_info->max_bitmaps;
@@ -2505,16 +2477,48 @@ static void render_and_combine_glyphs(RenderContext *state,
                 current_info->effect_timing = info->effect_timing;
                 current_info->leftmost_x = OUTLINE_MAX;
 
+                bool has_border = info->border_x || info->border_y;
+                bool hide_border = info->effect_type == EF_KARAOKE_KO &&
+                                   info->effect_timing <= 0;
+                int flags = 0;
+                if (info->border_style == 3)
+                    flags |= FILTER_BORDER_STYLE_3;
+                if (has_border && !hide_border)
+                    flags |= FILTER_NONZERO_BORDER;
+                if (info->shadow_x || info->shadow_y)
+                    flags |= FILTER_NONZERO_SHADOW;
+                if (flags & FILTER_NONZERO_SHADOW &&
+                    (info->effect_type == EF_KARAOKE_KF ||
+                     info->effect_type == EF_KARAOKE_KO ||
+                     _a(info->c[0]) != 0xFF ||
+                     info->border_style == 3))
+                    flags |= FILTER_FILL_IN_SHADOW;
+                if (!(flags & FILTER_NONZERO_BORDER) &&
+                    !(flags & FILTER_FILL_IN_SHADOW))
+                    flags &= ~FILTER_NONZERO_SHADOW;
+                if ((flags & FILTER_NONZERO_BORDER &&
+                     _a(info->c[0]) == 0 &&
+                     _a(info->c[1]) == 0 &&
+                     info->fade == 0) ||
+                    info->border_style == 3)
+                    flags |= FILTER_FILL_IN_BORDER;
+
                 FilterDesc *filter = &current_info->filter;
                 filter->flags = flags;
                 filter->be = info->be;
+                double blur = info->blur;
+                if (has_border && hide_border && info->border_style != 3) {
+                    // VSFilter skips blur when \ko hides an outline
+                    filter->be = 0;
+                    blur = 0;
+                }
 
                 int32_t shadow_mask_x, shadow_mask_y;
                 double blur_radius_scale = 2 / sqrt(log(256));
                 double blur_scale_x = state->blur_scale_x * blur_radius_scale;
                 double blur_scale_y = state->blur_scale_y * blur_radius_scale;
-                filter->blur_x = quantize_blur(info->blur * blur_scale_x, &shadow_mask_x);
-                filter->blur_y = quantize_blur(info->blur * blur_scale_y, &shadow_mask_y);
+                filter->blur_x = quantize_blur(blur * blur_scale_x, &shadow_mask_x);
+                filter->blur_y = quantize_blur(blur * blur_scale_y, &shadow_mask_y);
                 if (flags & FILTER_NONZERO_SHADOW) {
                     int32_t x = double_to_d6(info->shadow_x * state->border_scale_x);
                     int32_t y = double_to_d6(info->shadow_y * state->border_scale_y);
@@ -2543,7 +2547,8 @@ static void render_and_combine_glyphs(RenderContext *state,
             info->pos.x = double_to_d6(device_x + d6_to_double(info->pos.x) * render_priv->par_scale_x);
             info->pos.y = double_to_d6(device_y) + info->pos.y;
             get_bitmap_glyph(state, info, &current_info->leftmost_x, &pos, &pos_o,
-                             &offset, !current_info->bitmap_count, flags);
+                             &offset, !current_info->bitmap_count,
+                             current_info->filter.flags);
 
             if (!info->bm && !info->bm_o)
                 continue;
