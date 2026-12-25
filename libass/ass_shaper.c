@@ -992,7 +992,7 @@ bool ass_shaper_shape(ASS_Shaper *shaper, TextInfo *text_info)
             text_info->length, shaper->ctypes);
 
     int n_pars = 1;
-    for (i = 0; i < text_info->length - 1; i++)
+    for (i = 0; i < text_info->length - 1 && i < SIZE_MAX; i++)
         if (shaper->ctypes[i] == FRIBIDI_TYPE_BS)
             n_pars++;
 
