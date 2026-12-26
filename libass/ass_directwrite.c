@@ -317,11 +317,13 @@ static bool init_font_private_stream(FontPrivate *priv)
     IDWriteFontFileLoader_Release(loader);
     if (FAILED(hr) || !stream) {
         IDWriteFontFile_Release(file);
+        IDWriteFontFileLoader_Release(loader);
         return false;
     }
 
     priv->stream = stream;
     IDWriteFontFile_Release(file);
+    IDWriteFontFileLoader_Release(loader);
 
     return true;
 }
