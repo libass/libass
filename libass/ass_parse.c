@@ -953,7 +953,7 @@ void ass_apply_transition_effects(RenderContext *state)
         // but must temporarily convert to storage-relative and truncate and take the
         // maxuimum there, before converting back.
         double scale_x = ((double) layout_res.x) / render_priv->track->PlayResX;
-        delay = dtoi32(FFMIN(FFMAX(delay / scale_x, 1), INT32_MAX)) * scale_x;
+        delay = dtoi32(FFMAX(delay / scale_x, 1)) * scale_x;
         state->scroll_shift =
             (render_priv->time - event->Start) / delay;
         state->evt_type |= EVENT_HSCROLL;
@@ -983,7 +983,7 @@ void ass_apply_transition_effects(RenderContext *state)
         delay = v[2];
         // See explanation for Banner
         double scale_y = ((double) layout_res.y) / render_priv->track->PlayResY;
-        delay = dtoi32(FFMIN(FFMAX(delay / scale_y, 1), INT32_MAX)) * scale_y;
+        delay = dtoi32(FFMAX(delay / scale_y, 1)) * scale_y;
         state->scroll_shift =
             (render_priv->time - event->Start) / delay;
         if (v[0] < v[1]) {
