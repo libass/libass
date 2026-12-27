@@ -194,7 +194,7 @@ jobs:
             apt-get install -y --no-install-recommends --no-install-suggests \
               autoconf automake make libtool pkgconf \
               gcc \
-              libfreetype-dev libfribidi-dev libfontconfig-dev libharfbuzz-dev libpng-dev \
+              libfreetype-dev libfribidi-dev libfontconfig-dev libharfbuzz-dev libpng-dev libutf8proc-dev \
               $add_pkgs
 
             groupadd -g ${{ steps.config.outputs.gid }} artci
