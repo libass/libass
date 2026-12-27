@@ -63,6 +63,11 @@ static inline bool get_point(const char **str, ASS_Vector *point)
     double x, y;
     if (!mystrtod((char **) str, &x) || !mystrtod((char **) str, &y))
         return false;
+    // Outline points must stay within [-OUTLINE_MAX, OUTLINE_MAX] (d6);
+    // reject larger magnitudes (incl. inf/NaN) before double_to_d6()
+    // overflow and before spline arithmetic on unchecked tokens.
+    if (!(fabs(x) <= OUTLINE_MAX / 64.0) || !(fabs(y) <= OUTLINE_MAX / 64.0))
+        return false;
     *point = (ASS_Vector) {double_to_d6(x), double_to_d6(y)};
     return true;
 }
