@@ -75,6 +75,7 @@ void ass_free_track(ASS_Track *track)
         free(track->parser_priv->read_order_bitmap);
         free(track->parser_priv->fontname);
         free(track->parser_priv->fontdata);
+        free(track->parser_priv->style_index);
         free(track->parser_priv);
     }
     free(track->style_format);

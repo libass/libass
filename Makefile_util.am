@@ -1,9 +1,14 @@
 if ENABLE_TEST
 noinst_PROGRAMS += test/test
+check_PROGRAMS += test/style_lookup
+TESTS += test/style_lookup$(EXEEXT)
 endif
 test_test_SOURCES = test/test.c
 test_test_LDADD = libass/libass.la
 test_test_LDFLAGS = $(AM_LDFLAGS) $(LIBPNG_LIBS) -static
+test_style_lookup_SOURCES = test/style_lookup.c
+test_style_lookup_LDADD = libass/libass.la
+test_style_lookup_LDFLAGS = $(AM_LDFLAGS) -static
 
 if ENABLE_PROFILE
 noinst_PROGRAMS += profile/profile

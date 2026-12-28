@@ -68,6 +68,15 @@ struct parser_priv {
 
     long long prune_delay;
     long long prune_next_ts;
+
+    // Open-addressing index of style names to style ids (stored as id + 1,
+    // 0 marks an empty slot), maintained incrementally by
+    // ass_lookup_style_index(). style_index_n is the number of leading
+    // styles already inserted; later duplicates overwrite earlier ones,
+    // matching the historical reverse linear scan.
+    int *style_index;
+    size_t style_index_size; // power of two, or 0 if not allocated
+    int style_index_n;
 };
 
 #endif /* LIBASS_PRIV_H */

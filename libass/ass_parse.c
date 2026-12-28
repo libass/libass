@@ -250,12 +250,9 @@ static uint32_t parse_color_tag(char *str)
  */
 static ASS_Style *lookup_style_strict(ASS_Track *track, char *name, size_t len)
 {
-    int i;
-    for (i = track->n_styles - 1; i >= 0; --i) {
-        if (strncmp(track->styles[i].Name, name, len) == 0 &&
-            track->styles[i].Name[len] == '\0')
-            return track->styles + i;
-    }
+    int i = ass_lookup_style_index(track, name, len);
+    if (i >= 0)
+        return track->styles + i;
     ass_msg(track->library, MSGL_WARN,
             "[%p]: Warning: no style named '%.*s' found",
             track, (int) len, name);
