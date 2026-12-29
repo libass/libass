@@ -63,6 +63,12 @@ static inline bool get_point(const char **str, ASS_Vector *point)
     double x, y;
     if (!mystrtod((char **) str, &x) || !mystrtod((char **) str, &y))
         return false;
+    // Coordinates that cannot be outline points (and NaN) count as invalid
+    // numbers, so that arithmetic on the tokens, such as the b-spline to
+    // Bezier conversion in drawing_add_curve(), stays in range
+    const double max = OUTLINE_MAX / 64.0;  // D6 limit in drawing units
+    if (!(fabs(x) <= max) || !(fabs(y) <= max))
+        return false;
     *point = (ASS_Vector) {double_to_d6(x), double_to_d6(y)};
     return true;
 }
