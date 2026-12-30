@@ -3143,7 +3143,13 @@ static int overlap(Rect *s1, Rect *s2)
 
 static int cmp_rect_y0(const void *p1, const void *p2)
 {
-    return ((Rect *) p1)->y0 - ((Rect *) p2)->y0;
+    int y0_1 = ((Rect *) p1)->y0;
+    int y0_2 = ((Rect *) p2)->y0;
+    if (y0_1 < y0_2)
+        return -1;
+    if (y0_1 > y0_2)
+        return 1;
+    return 0;
 }
 
 static void
