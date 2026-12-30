@@ -197,19 +197,22 @@ int ass_fonts_update(ASS_Renderer *render_priv)
 void ass_set_cache_limits(ASS_Renderer *render_priv, int glyph_max,
                           int bitmap_max)
 {
-    render_priv->cache.glyph_max = glyph_max ? glyph_max : GLYPH_CACHE_MAX;
+    render_priv->cache.glyph_max = glyph_max > 0 ? glyph_max : GLYPH_CACHE_MAX;
 
-    size_t bitmap_cache, composite_cache;
-    if (bitmap_max) {
+    size_t bitmap_cache, composite_cache, outline_cache;
+    if (bitmap_max > 0) {
         bitmap_cache = MEGABYTE * (size_t) bitmap_max;
         composite_cache = bitmap_cache / (COMPOSITE_CACHE_RATIO + 1);
         bitmap_cache -= composite_cache;
+        outline_cache = composite_cache;
     } else {
         bitmap_cache = BITMAP_CACHE_MAX_SIZE;
         composite_cache = COMPOSITE_CACHE_MAX_SIZE;
+        outline_cache = OUTLINE_CACHE_MAX_SIZE;
     }
     render_priv->cache.bitmap_max_size = bitmap_cache;
     render_priv->cache.composite_max_size = composite_cache;
+    render_priv->cache.outline_max_size = outline_cache;
 }
 
 ASS_FontProvider *

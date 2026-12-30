@@ -154,6 +154,7 @@ ASS_Renderer *ass_renderer_init(ASS_Library *library)
     priv->cache.glyph_max = GLYPH_CACHE_MAX;
     priv->cache.bitmap_max_size = BITMAP_CACHE_MAX_SIZE;
     priv->cache.composite_max_size = COMPOSITE_CACHE_MAX_SIZE;
+    priv->cache.outline_max_size = OUTLINE_CACHE_MAX_SIZE;
 
     if (!render_context_init(&priv->state, priv))
         goto fail;
@@ -1233,6 +1234,21 @@ get_outline_glyph(RenderContext *state, GlyphInfo *info)
     info->desc = ass_lrint(desc * scale.y);
 }
 
+static inline size_t outline_size(const ASS_Outline *outline)
+{
+    return sizeof(ASS_Vector) * outline->max_points + outline->max_segments;
+}
+
+static size_t outline_entry_size(const OutlineHashKey *key,
+                                 const OutlineHashValue *v)
+{
+    size_t size = sizeof(OutlineHashKey) + sizeof(OutlineHashValue) +
+        outline_size(&v->outline[0]) + outline_size(&v->outline[1]);
+    if (key->type == OUTLINE_DRAWING)
+        size += key->u.drawing.text.len + 1;
+    return size;
+}
+
 size_t ass_outline_construct(void *key, void *value, void *priv)
 {
     ASS_Renderer *render_priv = priv;
@@ -1252,10 +1268,10 @@ size_t ass_outline_construct(void *key, void *value, void *priv)
             ass_face_set_size(face, k->size);
             if (!ass_font_get_glyph(k->font, k->face_index, k->glyph_index,
                                     render_priv->settings.hinting))
-                return 1;
+                return outline_entry_size(outline_key, v);
             if (!ass_get_glyph_outline(&v->outline[0], &v->advance,
                                        face, primary_face, k->flags))
-                return 1;
+                return outline_entry_size(outline_key, v);
             ass_font_get_asc_desc(k->font, k->face_index,
                                   &v->asc, &v->desc);
             break;
@@ -1265,7 +1281,7 @@ size_t ass_outline_construct(void *key, void *value, void *priv)
             ASS_Rect bbox;
             const char *text = outline_key->u.drawing.text.str;  // always zero-terminated
             if (!ass_drawing_parse(&v->outline[0], &bbox, text, render_priv->library))
-                return 1;
+                return outline_entry_size(outline_key, v);
 
             v->advance = bbox.x_max - bbox.x_min;
             v->asc = bbox.y_max - bbox.y_min;
@@ -1283,7 +1299,7 @@ size_t ass_outline_construct(void *key, void *value, void *priv)
             ASS_Outline src;
             if (!ass_outline_scale_pow2(&src, &k->outline->outline[0],
                                         k->scale_ord_x, k->scale_ord_y))
-                return 1;
+                return outline_entry_size(outline_key, v);
             if (!ass_outline_stroke(&v->outline[0], &v->outline[1], &src,
                                     k->border.x * STROKER_PRECISION,
                                     k->border.y * STROKER_PRECISION,
@@ -1292,7 +1308,7 @@ size_t ass_outline_construct(void *key, void *value, void *priv)
                 ass_outline_free(&v->outline[0]);
                 ass_outline_free(&v->outline[1]);
                 ass_outline_free(&src);
-                return 1;
+                return outline_entry_size(outline_key, v);
             }
             ass_outline_free(&src);
             break;
@@ -1301,7 +1317,7 @@ size_t ass_outline_construct(void *key, void *value, void *priv)
         {
             ASS_Outline *ol = &v->outline[0];
             if (!ass_outline_alloc(ol, 4, 4))
-                return 1;
+                return outline_entry_size(outline_key, v);
             ol->points[0].x = ol->points[3].x = 0;
             ol->points[1].x = ol->points[2].x = 64;
             ol->points[0].y = ol->points[1].y = 0;
@@ -1314,7 +1330,7 @@ size_t ass_outline_construct(void *key, void *value, void *priv)
             break;
         }
     default:
-        return 1;
+        return outline_entry_size(outline_key, v);
     }
 
     rectangle_reset(&v->cbox);
@@ -1323,7 +1339,7 @@ size_t ass_outline_construct(void *key, void *value, void *priv)
     if (v->cbox.x_min > v->cbox.x_max || v->cbox.y_min > v->cbox.y_max)
         v->cbox.x_min = v->cbox.y_min = v->cbox.x_max = v->cbox.y_max = 0;
     v->valid = true;
-    return 1;
+    return outline_entry_size(outline_key, v);
 }
 
 /**
@@ -1545,11 +1561,6 @@ get_bitmap_glyph(RenderContext *state, GlyphInfo *info,
         *pos_o = *pos;
     } else if (!info->bm)
         *pos = *pos_o;
-}
-
-static inline size_t outline_size(const ASS_Outline* outline)
-{
-    return sizeof(ASS_Vector) * outline->n_points + outline->n_segments;
 }
 
 size_t ass_bitmap_construct(void *key, void *value, void *priv)
@@ -2753,9 +2764,17 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
     if ((flags & FILTER_FILL_IN_SHADOW) && !(flags & FILTER_FILL_IN_BORDER))
         ass_fix_outline(&v->bm, &v->bm_o);
 
-    return sizeof(CompositeHashKey) + sizeof(CompositeHashValue) +
+    size_t size = sizeof(CompositeHashKey) + sizeof(CompositeHashValue) +
         k->bitmap_count * sizeof(BitmapRef) +
         bitmap_size(&v->bm) + bitmap_size(&v->bm_o) + bitmap_size(&v->bm_s);
+    // The key keeps these bitmap cache entries alive after bitmap_cache evicts them.
+    for (size_t i = 0; i < k->bitmap_count; i++) {
+        if (k->bitmaps[i].bm)
+            size += ass_cache_item_size(k->bitmaps[i].bm);
+        if (k->bitmaps[i].bm_o && k->bitmaps[i].bm_o != k->bitmaps[i].bm)
+            size += ass_cache_item_size(k->bitmaps[i].bm_o);
+    }
+    return size;
 }
 
 static void add_background(RenderContext *state, EventImages *event_images)
@@ -3024,7 +3043,10 @@ static void check_cache_limits(ASS_Renderer *priv, CacheStore *cache)
 {
     ass_cache_cut(cache->composite_cache, cache->composite_max_size);
     ass_cache_cut(cache->bitmap_cache, cache->bitmap_max_size);
-    ass_cache_cut(cache->outline_cache, cache->glyph_max);
+    ass_cache_cut_items(cache->outline_cache, cache->outline_max_size,
+                        cache->glyph_max);
+    ass_cache_cut(cache->metrics_cache, cache->glyph_max);
+    ass_cache_cut(cache->face_size_metrics_cache, cache->glyph_max);
 }
 
 static void setup_shaper(ASS_Shaper *shaper, ASS_Renderer *render_priv)
