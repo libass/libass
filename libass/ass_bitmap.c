@@ -150,11 +150,17 @@ bool ass_outline_to_bitmap(RenderContext *state, Bitmap *bm,
     ASS_Renderer *render_priv = state->renderer;
     RasterizerData *rst = &state->rasterizer;
     if (outline1 && !ass_rasterizer_set_outline(rst, outline1, false)) {
-        ass_msg(render_priv->library, MSGL_WARN, "Failed to process glyph outline!\n");
+        if (rst->limit_hit)
+            ass_frame_limit_exceeded(render_priv, "rasterizer segments");
+        else
+            ass_msg(render_priv->library, MSGL_WARN, "Failed to process glyph outline!\n");
         return false;
     }
     if (outline2 && !ass_rasterizer_set_outline(rst, outline2, !!outline1)) {
-        ass_msg(render_priv->library, MSGL_WARN, "Failed to process glyph outline!\n");
+        if (rst->limit_hit)
+            ass_frame_limit_exceeded(render_priv, "rasterizer segments");
+        else
+            ass_msg(render_priv->library, MSGL_WARN, "Failed to process glyph outline!\n");
         return false;
     }
     if (rst->bbox.x_min > rst->bbox.x_max || rst->bbox.y_min > rst->bbox.y_max)
@@ -179,15 +185,24 @@ bool ass_outline_to_bitmap(RenderContext *state, Bitmap *bm,
 
     int32_t tile_w = (w + mask) & ~mask;
     int32_t tile_h = (h + mask) & ~mask;
-    if (!ass_alloc_bitmap(&render_priv->engine, bm, tile_w, tile_h, false))
+    size_t saved_memory = render_priv->frame_memory;
+    if (!ass_reserve_bitmap(render_priv, tile_w, tile_h, "bitmap"))
         return false;
+    if (!ass_alloc_bitmap(&render_priv->engine, bm, tile_w, tile_h, false)) {
+        render_priv->frame_memory = saved_memory;
+        return false;
+    }
     bm->left = x_min;
     bm->top  = y_min;
 
     if (!ass_rasterizer_fill(&render_priv->engine, rst, bm->buffer,
                              x_min, y_min, bm->stride, tile_h, bm->stride)) {
-        ass_msg(render_priv->library, MSGL_WARN, "Failed to rasterize glyph!\n");
+        if (rst->limit_hit)
+            ass_frame_limit_exceeded(render_priv, "rasterizer segments");
+        else
+            ass_msg(render_priv->library, MSGL_WARN, "Failed to rasterize glyph!\n");
         ass_free_bitmap(bm);
+        render_priv->frame_memory = saved_memory;
         return false;
     }
 

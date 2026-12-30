@@ -52,11 +52,16 @@ typedef struct {
     struct segment *linebuf[2];
     size_t size[2], capacity[2];
     size_t n_first;
+    size_t max_segments;        // 0 = unlimited
+    bool limit_hit;
 
     uint8_t *tile;
 } RasterizerData;
 
+#define RASTERIZER_SEGMENTS_MAX ((size_t) 1 << 20)
+
 bool ass_rasterizer_init(const BitmapEngine *engine, RasterizerData *rst, int outline_error);
+void ass_rasterizer_set_limit(RasterizerData *rst, size_t max_segments);
 void ass_rasterizer_done(RasterizerData *rst);
 
 /**

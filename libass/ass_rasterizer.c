@@ -33,12 +33,28 @@ bool ass_rasterizer_init(const BitmapEngine *engine, RasterizerData *rst, int ou
     rst->linebuf[0] = rst->linebuf[1] = NULL;
     rst->size[0] = rst->capacity[0] = 0;
     rst->size[1] = rst->capacity[1] = 0;
+    rst->max_segments = 0;
+    rst->limit_hit = false;
     rst->n_first = 0;
 
     unsigned align = 1 << engine->align_order;
     unsigned size = 1 << (2 * engine->tile_order);
     rst->tile = ass_aligned_alloc(align, size, false);
     return rst->tile;
+}
+
+void ass_rasterizer_set_limit(RasterizerData *rst, size_t max_segments)
+{
+    rst->max_segments = max_segments;
+    if (!max_segments)
+        return;
+    for (int i = 0; i < 2; i++) {
+        if (rst->capacity[i] > max_segments) {
+            free(rst->linebuf[i]);
+            rst->linebuf[i] = NULL;
+            rst->size[i] = rst->capacity[i] = 0;
+        }
+    }
 }
 
 /**
@@ -49,6 +65,11 @@ bool ass_rasterizer_init(const BitmapEngine *engine, RasterizerData *rst, int ou
  */
 static inline bool check_capacity(RasterizerData *rst, int index, size_t delta)
 {
+    if (rst->max_segments &&
+        (delta > rst->max_segments || rst->size[index] > rst->max_segments - delta)) {
+        rst->limit_hit = true;
+        return false;
+    }
     delta += rst->size[index];
     if (rst->capacity[index] >= delta)
         return true;
@@ -56,6 +77,8 @@ static inline bool check_capacity(RasterizerData *rst, int index, size_t delta)
     size_t capacity = FFMAX(2 * rst->capacity[index], 64);
     while (capacity < delta)
         capacity *= 2;
+    if (rst->max_segments)
+        capacity = FFMIN(capacity, rst->max_segments);
     void *ptr = realloc(rst->linebuf[index], sizeof(struct segment) * capacity);
     if (!ptr)
         return false;
@@ -244,6 +267,7 @@ bool ass_rasterizer_set_outline(RasterizerData *rst,
     if (!extra) {
         rectangle_reset(&rst->bbox);
         rst->n_first = 0;
+        rst->limit_hit = false;
     }
     rst->size[0] = rst->n_first;
 
@@ -699,6 +723,7 @@ bool ass_rasterizer_fill(const BitmapEngine *engine, RasterizerData *rst,
                          uint8_t *buf, int x0, int y0,
                          int width, int height, ptrdiff_t stride)
 {
+    rst->limit_hit = false;
     assert(width > 0 && height > 0);
     assert(!(width  & ((1 << engine->tile_order) - 1)));
     assert(!(height & ((1 << engine->tile_order) - 1)));

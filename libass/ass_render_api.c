@@ -197,19 +197,40 @@ int ass_fonts_update(ASS_Renderer *render_priv)
 void ass_set_cache_limits(ASS_Renderer *render_priv, int glyph_max,
                           int bitmap_max)
 {
-    render_priv->cache.glyph_max = glyph_max ? glyph_max : GLYPH_CACHE_MAX;
+    render_priv->cache.glyph_max = glyph_max > 0 ? glyph_max : GLYPH_CACHE_MAX;
 
-    size_t bitmap_cache, composite_cache;
-    if (bitmap_max) {
+    size_t bitmap_cache, composite_cache, outline_cache;
+    if (bitmap_max > 0) {
         bitmap_cache = MEGABYTE * (size_t) bitmap_max;
         composite_cache = bitmap_cache / (COMPOSITE_CACHE_RATIO + 1);
         bitmap_cache -= composite_cache;
+        outline_cache = composite_cache;
     } else {
         bitmap_cache = BITMAP_CACHE_MAX_SIZE;
         composite_cache = COMPOSITE_CACHE_MAX_SIZE;
+        outline_cache = OUTLINE_CACHE_MAX_SIZE;
     }
     render_priv->cache.bitmap_max_size = bitmap_cache;
     render_priv->cache.composite_max_size = composite_cache;
+    render_priv->cache.outline_max_size = outline_cache;
+}
+
+void ass_set_frame_memory_limit(ASS_Renderer *render_priv, size_t max_bytes)
+{
+    render_priv->frame_memory_max = max_bytes;
+
+    size_t max_segments = 0;
+    if (max_bytes) {
+        max_segments = FFMIN(max_bytes / (2 * sizeof(struct segment)),
+                             RASTERIZER_SEGMENTS_MAX);
+        max_segments = FFMAX(max_segments, (size_t) 64);
+        size_t keep = FFMIN((size_t) SCRATCH_BUFFER_MAX_SIZE, max_bytes / 4);
+        if (render_priv->state.scratch_buffer.capacity > keep) {
+            ass_aligned_free(render_priv->state.scratch_buffer.buffer);
+            render_priv->state.scratch_buffer = (ASS_ScratchBuffer) {0};
+        }
+    }
+    ass_rasterizer_set_limit(&render_priv->state.rasterizer, max_segments);
 }
 
 ASS_FontProvider *

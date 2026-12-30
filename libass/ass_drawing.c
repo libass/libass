@@ -75,7 +75,8 @@ static inline bool get_point(const char **str, ASS_Vector *point)
  * If an allocation fails, error will be set to true.
  * \return whether three valid points were added
  */
-static bool add_3_points(const char **str, ASS_DrawingToken **tail, ASS_TokenType type, bool *error)
+static bool add_3_points(const char **str, ASS_DrawingToken **tail, ASS_TokenType type,
+                         size_t max_add, bool *error, bool *limit_hit)
 {
     ASS_Vector buf[3];
 
@@ -88,6 +89,13 @@ static bool add_3_points(const char **str, ASS_DrawingToken **tail, ASS_TokenTyp
 
     if (!valid)
         return false;
+
+    if (max_add < 3) {
+        if (limit_hit)
+            *limit_hit = true;
+        *error = true;
+        return false;
+    }
 
     valid = add_node(tail, type, buf[0]);
     valid = valid && add_node(tail, type, buf[1]);
@@ -108,7 +116,8 @@ static bool add_3_points(const char **str, ASS_DrawingToken **tail, ASS_TokenTyp
  * \return count of added points
  */
 static size_t add_many_points(const char **str, ASS_DrawingToken **tail,
-                              ASS_TokenType type, size_t batch_size, bool *error)
+                              ASS_TokenType type, size_t batch_size,
+                              size_t max_add, bool *error, bool *limit_hit)
 {
     ASS_Vector buf[3];
     assert(batch_size <= (sizeof(buf) / sizeof(*buf)));
@@ -128,6 +137,14 @@ static size_t add_many_points(const char **str, ASS_DrawingToken **tail,
 
         if (count_batch != batch_size)
             continue;
+
+        if (max_add < batch_size) {
+            if (limit_hit)
+                *limit_hit = true;
+            *error = true;
+            return count_total - count_batch;
+        }
+        max_add -= batch_size;
 
         for (size_t i = 0; i < count_batch; i++)
             if (!add_node(tail, type, buf[i])) {
@@ -156,7 +173,8 @@ static inline bool add_root_node(ASS_DrawingToken **root, ASS_DrawingToken **tai
  * \brief Tokenize a drawing string into a list of ASS_DrawingToken
  * This also expands points for closing b-splines
  */
-static ASS_DrawingToken *drawing_tokenize(const char *str)
+static ASS_DrawingToken *drawing_tokenize(const char *str, size_t max_tokens,
+                                          bool *limit_hit)
 {
     const char *p = str;
     ASS_DrawingToken *root = NULL, *tail = NULL, *spline_start = NULL;
@@ -167,6 +185,8 @@ static ASS_DrawingToken *drawing_tokenize(const char *str)
     while (p && *p) {
         char cmd = *p;
         p++;
+        size_t max_add = max_tokens ?
+            (max_tokens > points ? max_tokens - points : 0) : SIZE_MAX;
         /* VSFilter compat:
          * In guliverkli(2) VSFilter all drawings
          * whose first known (but potentially invalid) command isn't m are rejected.
@@ -185,10 +205,17 @@ static ASS_DrawingToken *drawing_tokenize(const char *str)
                 ASS_Vector point;
                 if (!get_point(&p, &point))
                     continue;
+                if (max_add == 0) {
+                    if (limit_hit)
+                        *limit_hit = true;
+                    goto fail;
+                }
                 if (!add_root_node(&root, &tail, &points, point, TOKEN_MOVE))
                     return NULL;
+                if (max_tokens)
+                    max_add--;
             }
-            points += add_many_points(&p, &tail, TOKEN_MOVE, 1, &error);
+            points += add_many_points(&p, &tail, TOKEN_MOVE, 1, max_add, &error, limit_hit);
             break;
         case 'n':
             if (!root) {
@@ -197,20 +224,27 @@ static ASS_DrawingToken *drawing_tokenize(const char *str)
                     continue;
                 if (!m_seen)
                     return NULL;
+                if (max_add == 0) {
+                    if (limit_hit)
+                        *limit_hit = true;
+                    goto fail;
+                }
                 if (!add_root_node(&root, &tail, &points, point, TOKEN_MOVE_NC))
                     return NULL;
+                if (max_tokens)
+                    max_add--;
             }
-            points += add_many_points(&p, &tail, TOKEN_MOVE_NC, 1, &error);
+            points += add_many_points(&p, &tail, TOKEN_MOVE_NC, 1, max_add, &error, limit_hit);
             break;
         case 'l':
             if (!root)
                 continue;
-            points += add_many_points(&p, &tail, TOKEN_LINE, 1, &error);
+            points += add_many_points(&p, &tail, TOKEN_LINE, 1, max_add, &error, limit_hit);
             break;
         case 'b':
             if (!root)
                 continue;
-            points += add_many_points(&p, &tail, TOKEN_CUBIC_BEZIER, 3, &error);
+            points += add_many_points(&p, &tail, TOKEN_CUBIC_BEZIER, 3, max_add, &error, limit_hit);
             break;
         case 's':
             if (!root)
@@ -218,20 +252,28 @@ static ASS_DrawingToken *drawing_tokenize(const char *str)
             // Only the initial 3 points are TOKEN_B_SPLINE,
             // all following ones are TOKEN_EXTEND_SPLINE
             spline_start = tail;
-            if (!add_3_points(&p, &tail, TOKEN_B_SPLINE, &error)) {
+            if (!add_3_points(&p, &tail, TOKEN_B_SPLINE, max_add, &error, limit_hit)) {
                 spline_start = NULL;
                 break;
             }
             points += 3;
+            if (max_tokens)
+                max_add -= 3;
             //-fallthrough
         case 'p':
             if (points < 3)
                 continue;
-            points += add_many_points(&p, &tail, TOKEN_EXTEND_SPLINE, 1, &error);
+            points += add_many_points(&p, &tail, TOKEN_EXTEND_SPLINE, 1, max_add, &error, limit_hit);
             break;
         case 'c':
             if (!spline_start)
                 continue;
+            if (max_add < 3) {
+                if (limit_hit)
+                    *limit_hit = true;
+                error = true;
+                break;
+            }
             // Close b-splines: add the first three points of the b-spline back to the end
             for (int i = 0; i < 3; i++) {
                 if (!add_node(&tail, TOKEN_EXTEND_SPLINE, spline_start->point)) {
@@ -240,6 +282,7 @@ static ASS_DrawingToken *drawing_tokenize(const char *str)
                 }
                 spline_start = spline_start->next;
             }
+            points += 3;
             spline_start = NULL;
             break;
         default:
@@ -312,13 +355,30 @@ static inline void assert_4_back(ASS_DrawingToken *token)
  * \brief Convert token list to outline.  Calls the line and curve evaluators.
  */
 bool ass_drawing_parse(ASS_Outline *outline, ASS_Rect *cbox,
-                       const char *text, ASS_Library *lib)
+                       const char *text, ASS_Library *lib,
+                       size_t max_points, bool *limit_hit)
 {
-    if (!ass_outline_alloc(outline, DRAWING_INITIAL_POINTS, DRAWING_INITIAL_SEGMENTS))
+    if (limit_hit)
+        *limit_hit = false;
+
+    size_t init_points = max_points ?
+        FFMIN((size_t) DRAWING_INITIAL_POINTS, max_points) : DRAWING_INITIAL_POINTS;
+    size_t init_segments = max_points ?
+        FFMIN((size_t) DRAWING_INITIAL_SEGMENTS, max_points) : DRAWING_INITIAL_SEGMENTS;
+    if (!ass_outline_alloc_limited(outline, init_points, init_segments, max_points)) {
+        if (limit_hit && outline->limit_hit)
+            *limit_hit = true;
         return false;
+    }
     rectangle_reset(cbox);
 
-    ASS_DrawingToken *tokens = drawing_tokenize(text);
+    bool token_limit_hit = false;
+    ASS_DrawingToken *tokens = drawing_tokenize(text, max_points, &token_limit_hit);
+    if (token_limit_hit) {
+        if (limit_hit)
+            *limit_hit = true;
+        goto error;
+    }
 
     bool started = false;
     ASS_Vector pen = {0, 0};
@@ -397,6 +457,8 @@ bool ass_drawing_parse(ASS_Outline *outline, ASS_Rect *cbox,
     return true;
 
 error:
+    if (limit_hit && outline->limit_hit)
+        *limit_hit = true;
     drawing_free_tokens(tokens);
     ass_outline_free(outline);
     return false;

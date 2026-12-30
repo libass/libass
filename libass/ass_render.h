@@ -45,7 +45,11 @@
 #define BITMAP_CACHE_MAX_SIZE (128 * MEGABYTE)
 #define COMPOSITE_CACHE_RATIO 2
 #define COMPOSITE_CACHE_MAX_SIZE (BITMAP_CACHE_MAX_SIZE / COMPOSITE_CACHE_RATIO)
+#define OUTLINE_CACHE_MAX_SIZE (64 * MEGABYTE)
 #define SCRATCH_BUFFER_MAX_SIZE (8 * MEGABYTE)
+#define EVENT_GLYPH_MAX 65536
+#define FONT_CACHE_MAX 64
+#define FONT_ALIVE_MAX 128
 
 #define PARSED_FADE (1<<0)
 #define PARSED_A    (1<<1)
@@ -309,6 +313,7 @@ typedef struct {
     size_t glyph_max;
     size_t bitmap_max_size;
     size_t composite_max_size;
+    size_t outline_max_size;
 } CacheStore;
 
 struct ass_renderer {
@@ -339,6 +344,12 @@ struct ass_renderer {
     CacheStore cache;
 
     BitmapEngine engine;
+    size_t frame_memory;        // bytes accounted during the current frame
+    size_t frame_memory_max;    // configured per-frame budget in bytes (0 = unlimited)
+    bool frame_over_budget;     // something was refused, so caches may hold blanks
+    bool frame_limit_warned;    // rate-limits limit warnings to once per frame
+    bool caches_reset;          // caches and previous images were cleared early
+    size_t live_faces;          // count of currently open FT_Face instances
 
     ASS_Style user_override_style;
 };
@@ -355,6 +366,9 @@ typedef struct {
     int y1;
 } Rect;
 
+void ass_frame_limit_exceeded(ASS_Renderer *priv, const char *what);
+bool ass_reserve_memory(ASS_Renderer *priv, size_t size, const char *what);
+bool ass_reserve_bitmap(ASS_Renderer *priv, int64_t w, int64_t h, const char *what);
 void ass_reset_render_context(RenderContext *state, ASS_Style *style);
 void ass_frame_ref(ASS_Image *img);
 void ass_frame_unref(ASS_Image *img);

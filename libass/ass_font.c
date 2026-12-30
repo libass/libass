@@ -509,6 +509,11 @@ static int add_face(ASS_FontSelector *fontsel, ASS_Font *font, uint32_t ch)
 
     if (font->n_faces == ASS_FONT_MAX_FACES)
         return -1;
+    if (font->renderer->frame_memory_max &&
+        font->renderer->live_faces >= FONT_ALIVE_MAX) {
+        ass_frame_limit_exceeded(font->renderer, "font faces");
+        return -1;
+    }
 
     path = ass_font_select(fontsel, font, &index,
             &postscript_name, &uid, &stream, ch);
@@ -546,6 +551,7 @@ static int add_face(ASS_FontSelector *fontsel, ASS_Font *font, uint32_t ch)
     }
 
     ret = font->n_faces++;
+    font->renderer->live_faces++;
 
 fail:
     return ret;
@@ -556,7 +562,16 @@ fail:
  */
 ASS_Font *ass_font_new(ASS_Renderer *render_priv, ASS_FontDesc *desc)
 {
-    ASS_Font *font = ass_cache_get(render_priv->cache.font_cache, desc, render_priv);
+    Cache *fonts = render_priv->cache.font_cache;
+    if (render_priv->frame_memory_max &&
+        (render_priv->live_faces >= FONT_ALIVE_MAX ||
+         ass_cache_size(fonts) >= FONT_ALIVE_MAX) &&
+        !ass_cache_has(fonts, desc)) {
+        ass_frame_limit_exceeded(render_priv, "font faces");
+        return NULL;
+    }
+
+    ASS_Font *font = ass_cache_get(fonts, desc, render_priv);
     if (!font)
         return NULL;
     if (font->library)
@@ -572,6 +587,7 @@ size_t ass_font_construct(void *key, void *value, void *priv)
 
     font->library = render_priv->library;
     font->ftlibrary = render_priv->ftlibrary;
+    font->renderer = render_priv;
     font->n_faces = 0;
     font->desc.family = desc->family;
     font->desc.bold = desc->bold;
@@ -826,6 +842,8 @@ void ass_font_clear(ASS_Font *font)
         if (font->hb_fonts[i])
             hb_font_destroy(font->hb_fonts[i]);
     }
+    if (font->renderer)
+        font->renderer->live_faces -= font->n_faces;
     free((char *) font->desc.family.str);
 }
 
