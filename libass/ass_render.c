@@ -219,10 +219,13 @@ static ASS_Image *my_draw_bitmap(ASS_Renderer *render_priv,
                                  int dst_y, uint32_t color, unsigned type,
                                  CompositeHashValue *source)
 {
+    size_t saved_memory = render_priv->frame_memory;
+    // Include 32 bytes for typical per-allocation heap metadata overhead.
     ASS_ImagePriv *img =
         ass_reserve_memory(render_priv, sizeof(ASS_ImagePriv) + 32, "image list") ?
         malloc(sizeof(ASS_ImagePriv)) : NULL;
     if (!img) {
+        render_priv->frame_memory = saved_memory;
         if (!source)
             ass_aligned_free(bitmap);
         return NULL;
@@ -698,6 +701,32 @@ static inline size_t bitmap_size(const Bitmap *bm)
     return bm->stride * bm->h;
 }
 
+static inline size_t sat_add(size_t a, size_t b)
+{
+    return a > SIZE_MAX - b ? SIZE_MAX : a + b;
+}
+
+static inline size_t frame_memory_left(const ASS_Renderer *priv)
+{
+    return priv->frame_memory < priv->frame_memory_max ?
+        priv->frame_memory_max - priv->frame_memory : 0;
+}
+
+static size_t scratch_alloc_size(size_t size)
+{
+    size_t capacity = FFMAX(size, (size_t) 4096);
+    if (capacity <= SIZE_MAX / 2 + 1)
+        capacity = (size_t) 2 << ass_ilog2(capacity - 1);
+    return capacity;
+}
+
+static size_t scratch_keep_limit(const ASS_Renderer *priv)
+{
+    if (!priv->frame_memory_max)
+        return SCRATCH_BUFFER_MAX_SIZE;
+    return FFMIN((size_t) SCRATCH_BUFFER_MAX_SIZE, priv->frame_memory_max / 4);
+}
+
 void ass_frame_limit_exceeded(ASS_Renderer *priv, const char *what)
 {
     priv->frame_over_budget = true;
@@ -714,7 +743,7 @@ bool ass_reserve_memory(ASS_Renderer *priv, size_t size, const char *what)
 {
     if (!priv->frame_memory_max)
         return true;
-    if (size <= priv->frame_memory_max - priv->frame_memory) {
+    if (size <= frame_memory_left(priv)) {
         priv->frame_memory += size;
         return true;
     }
@@ -727,7 +756,7 @@ bool ass_reserve_bitmap(ASS_Renderer *priv, int64_t w, int64_t h,
 {
     if (!priv->frame_memory_max || w <= 0 || h <= 0)
         return true;
-    size_t left = priv->frame_memory_max - priv->frame_memory;
+    size_t left = frame_memory_left(priv);
     uint64_t mask = ((uint64_t) 1 << priv->engine.align_order) - 1;
     uint64_t uw = (uint64_t) w;
     uint64_t uh = (uint64_t) h;
@@ -743,6 +772,21 @@ bool ass_reserve_bitmap(ASS_Renderer *priv, int64_t w, int64_t h,
     }
     ass_frame_limit_exceeded(priv, what);
     return false;
+}
+
+static OutlineHashValue *get_outline_cached(ASS_Renderer *render_priv,
+                                            OutlineHashKey *key)
+{
+    Cache *outline_cache = render_priv->cache.outline_cache;
+    if (render_priv->frame_memory_max && key->type == OUTLINE_DRAWING &&
+        !ass_cache_has(outline_cache, key)) {
+        size_t text_bytes = key->u.drawing.text.len < SIZE_MAX ?
+            key->u.drawing.text.len + 1 : SIZE_MAX;
+        size_t entry_bytes = sat_add(ass_cache_entry_size(outline_cache), text_bytes);
+        if (!ass_reserve_memory(render_priv, entry_bytes, "drawing outline"))
+            return NULL;
+    }
+    return ass_cache_get(outline_cache, key, render_priv);
 }
 
 /**
@@ -774,13 +818,17 @@ static void blend_vector_clip(RenderContext *state, ASS_Image *head)
     ASS_Vector pos;
     BitmapHashKey key;
     Bitmap *clip_bm = NULL;
-    key.outline = ass_cache_get(render_priv->cache.outline_cache, &ol_key, render_priv);
+    key.outline = get_outline_cached(render_priv, &ol_key);
     if (key.outline && key.outline->valid &&
             quantize_transform(m, &pos, NULL, true, &key))
         clip_bm = ass_cache_get(render_priv->cache.bitmap_cache, &key, state);
 
-    // Omit images whose clip did not fit rather than drawing them unclipped.
-    if (render_priv->frame_over_budget && (!clip_bm || !clip_bm->buffer)) {
+    // Omit images whose clip did not fit rather than drawing them unclipped,
+    // while preserving legitimately empty clips (0 points).
+    bool clip_refused = render_priv->frame_over_budget &&
+        (!key.outline || !key.outline->valid ||
+         (key.outline->outline[0].n_points > 0 && (!clip_bm || !clip_bm->buffer)));
+    if (clip_refused) {
         for (ASS_Image *cur = head; cur; cur = cur->next)
             cur->w = cur->h = cur->stride = 0;
         return;
@@ -830,12 +878,14 @@ static void blend_vector_clip(RenderContext *state, ASS_Image *head)
             }
 
             // Allocate new buffer and add to free list
+            size_t saved_memory = render_priv->frame_memory;
             if (!ass_reserve_bitmap(render_priv, as, ah, 1, 0, "clipped bitmap")) {
                 cur->w = cur->h = cur->stride = 0;
                 continue;
             }
             nbuffer = ass_aligned_alloc(align, as * ah + align, false);
             if (!nbuffer) {
+                render_priv->frame_memory = saved_memory;
                 cur->w = cur->h = cur->stride = 0;
                 continue;
             }
@@ -855,12 +905,14 @@ static void blend_vector_clip(RenderContext *state, ASS_Image *head)
 
             // Allocate new buffer and add to free list
             unsigned ns = ass_align(align, w);
+            size_t saved_memory = render_priv->frame_memory;
             if (!ass_reserve_bitmap(render_priv, ns, h, 1, 0, "clipped bitmap")) {
                 cur->w = cur->h = cur->stride = 0;
                 continue;
             }
             nbuffer = ass_aligned_alloc(align, ns * h + align, false);
             if (!nbuffer) {
+                render_priv->frame_memory = saved_memory;
                 cur->w = cur->h = cur->stride = 0;
                 continue;
             }
@@ -1252,7 +1304,7 @@ get_outline_glyph(RenderContext *state, GlyphInfo *info)
     if (info->drawing_text.str) {
         key.type = OUTLINE_DRAWING;
         key.u.drawing.text = info->drawing_text;
-        val = ass_cache_get(priv->cache.outline_cache, &key, priv);
+        val = get_outline_cached(priv, &key);
         if (!val || !val->valid)
             return;
 
@@ -1320,7 +1372,11 @@ static size_t outline_entry_size(const OutlineHashKey *key,
 static bool reserve_outline(ASS_Renderer *render_priv,
                             const OutlineHashKey *key, OutlineHashValue *v)
 {
-    if (ass_reserve_memory(render_priv, outline_entry_size(key, v), "outline"))
+    // Drawing keys and cache entry overhead were already reserved in get_outline_cached().
+    size_t bytes = key->type == OUTLINE_DRAWING ?
+        outline_size(&v->outline[0]) + outline_size(&v->outline[1]) :
+        outline_entry_size(key, v);
+    if (ass_reserve_memory(render_priv, bytes, "outline"))
         return true;
     ass_outline_free(&v->outline[0]);
     ass_outline_free(&v->outline[1]);
@@ -1328,12 +1384,11 @@ static bool reserve_outline(ASS_Renderer *render_priv,
 }
 
 static size_t outline_point_limit(const ASS_Renderer *render_priv,
-                                  size_t bytes_per_point)
+                                  size_t bytes_per_point, size_t overhead)
 {
     if (!render_priv->frame_memory_max)
         return 0;
-    size_t left = render_priv->frame_memory_max - render_priv->frame_memory;
-    size_t overhead = sizeof(OutlineHashKey) + sizeof(OutlineHashValue);
+    size_t left = frame_memory_left(render_priv);
     if (left <= overhead)
         return 0;
     size_t cap = (left - overhead) / bytes_per_point;
@@ -1374,7 +1429,7 @@ size_t ass_outline_construct(void *key, void *value, void *priv)
             size_t max_points = 0;
             if (render_priv->frame_memory_max) {
                 max_points = outline_point_limit(
-                    render_priv, sizeof(ASS_DrawingToken) + sizeof(ASS_Vector) + 1);
+                    render_priv, sizeof(ASS_DrawingToken) + sizeof(ASS_Vector) + 1, 0);
                 if (!max_points) {
                     ass_frame_limit_exceeded(render_priv, "drawing outline");
                     return outline_entry_size(outline_key, v);
@@ -1404,7 +1459,8 @@ size_t ass_outline_construct(void *key, void *value, void *priv)
             size_t max_points = 0;
             if (render_priv->frame_memory_max) {
                 max_points = outline_point_limit(
-                    render_priv, 2 * (sizeof(ASS_Vector) + 1));
+                    render_priv, 2 * (sizeof(ASS_Vector) + 1),
+                    sizeof(OutlineHashKey) + sizeof(OutlineHashValue));
                 if (!max_points) {
                     ass_frame_limit_exceeded(render_priv, "stroked outline");
                     return outline_entry_size(outline_key, v);
@@ -2790,24 +2846,137 @@ int ass_be_padding(int be)
 }
 
 
+static int cmp_bitmap_ptr(const void *a, const void *b)
+{
+    uintptr_t pa = (uintptr_t) *(const Bitmap *const *) a;
+    uintptr_t pb = (uintptr_t) *(const Bitmap *const *) b;
+    return (pa > pb) - (pa < pb);
+}
+
+// Sum cache item sizes of unique non-NULL Bitmap pointers referenced by a
+// CompositeHashKey, avoiding both duplicate inflation and size_t wraparound.
+static size_t composite_pinned_bitmap_bytes(const CompositeHashKey *k)
+{
+    const size_t max_ptrs = k->bitmap_count <= SIZE_MAX / 2 ?
+        2 * k->bitmap_count : 0;
+    Bitmap *stack_ptrs[64];
+    Bitmap **ptrs = NULL;
+    if (max_ptrs > 0 && max_ptrs <= sizeof(stack_ptrs) / sizeof(stack_ptrs[0]))
+        ptrs = stack_ptrs;
+    else if (max_ptrs > 0 && max_ptrs <= SIZE_MAX / sizeof(Bitmap *))
+        ptrs = malloc(max_ptrs * sizeof(Bitmap *));
+
+    size_t total = 0;
+    if (ptrs) {
+        size_t n = 0;
+        for (size_t i = 0; i < k->bitmap_count; i++) {
+            if (k->bitmaps[i].bm)
+                ptrs[n++] = k->bitmaps[i].bm;
+            if (k->bitmaps[i].bm_o && k->bitmaps[i].bm_o != k->bitmaps[i].bm)
+                ptrs[n++] = k->bitmaps[i].bm_o;
+        }
+        if (n > 1)
+            qsort(ptrs, n, sizeof(Bitmap *), cmp_bitmap_ptr);
+        for (size_t i = 0; i < n; i++) {
+            if (i == 0 || ptrs[i] != ptrs[i - 1])
+                total = sat_add(total, ass_cache_item_size(ptrs[i]));
+        }
+        if (ptrs != stack_ptrs)
+            free(ptrs);
+    } else {
+        for (size_t i = 0; i < k->bitmap_count; i++) {
+            if (k->bitmaps[i].bm)
+                total = sat_add(total, ass_cache_item_size(k->bitmaps[i].bm));
+            if (k->bitmaps[i].bm_o && k->bitmaps[i].bm_o != k->bitmaps[i].bm)
+                total = sat_add(total, ass_cache_item_size(k->bitmaps[i].bm_o));
+        }
+    }
+    return total;
+}
+
 // Reserve n bitmaps made from one rectangle at the post-blur dimensions,
-// plus temporary headroom for ass_gaussian_blur()'s 4-byte-per-pixel scratch buffer.
+// plus temporary headroom for blur scratch buffers (power-of-2 rounded to match
+// ass_scratch_alloc()) and the pre-blur bitmap live during ass_realloc_bitmap().
 static bool reserve_composite(ASS_Renderer *priv, const ASS_Rect *rect,
-                              int bord, double r2x, double r2y, int n)
+                              int be, double r2x, double r2y, int n)
 {
     if (!priv->frame_memory_max)
         return true;
-    int64_t w = (int64_t) rect->x_max - rect->x_min + 2 * bord;
-    int64_t h = (int64_t) rect->y_max - rect->y_min + 2 * bord;
-    int scratch = 0;
+
+    int bord = ass_be_padding(be);
+    int64_t raw_w = (int64_t) rect->x_max - rect->x_min + 2 * bord;
+    int64_t raw_h = (int64_t) rect->y_max - rect->y_min + 2 * bord;
+    if (raw_w <= 0 || raw_h <= 0)
+        return true;
+
+    size_t left = frame_memory_left(priv);
+    uint64_t mask = ((uint64_t) 1 << priv->engine.align_order) - 1;
+    int64_t w = raw_w, h = raw_h;
+    size_t extra_live = 0;
+    size_t scratch_bytes = 0;
+
     if (r2x > 0.001 || r2y > 0.001) {
         if (!ass_gaussian_blur_size(r2x, r2y, &w, &h)) {
             ass_frame_limit_exceeded(priv, "blur bitmap");
             return false;
         }
-        scratch = 4;
+        uint64_t stripe_width = (uint64_t) 1 << (priv->engine.align_order - 1);
+        uint64_t blur_w = ((uint64_t) w + stripe_width - 1) & ~(stripe_width - 1);
+        if (blur_w > (uint64_t) (INT_MAX / 4) / (uint64_t) h) {
+            ass_frame_limit_exceeded(priv, "blur bitmap");
+            return false;
+        }
+        uint64_t blur_req = 4 * blur_w * (uint64_t) h;
+        if (blur_req > SIZE_MAX) {
+            ass_frame_limit_exceeded(priv, "blur bitmap");
+            return false;
+        }
+        scratch_bytes = scratch_alloc_size((size_t) blur_req);
+        if ((uint64_t) raw_w > SIZE_MAX - mask) {
+            ass_frame_limit_exceeded(priv, "composite bitmap");
+            return false;
+        }
+        uint64_t pre_w = ((uint64_t) raw_w + mask) & ~mask;
+        if (pre_w > left || (uint64_t) raw_h > left / pre_w) {
+            ass_frame_limit_exceeded(priv, "composite bitmap");
+            return false;
+        }
+        extra_live = (size_t) (pre_w * (uint64_t) raw_h);
+    } else if (be > 0) {
+        if ((uint64_t) w > SIZE_MAX - mask) {
+            ass_frame_limit_exceeded(priv, "composite bitmap");
+            return false;
+        }
+        uint64_t aligned_w = ((uint64_t) w + mask) & ~mask;
+        if (aligned_w > SIZE_MAX / (2 * sizeof(uint16_t))) {
+            ass_frame_limit_exceeded(priv, "composite bitmap");
+            return false;
+        }
+        scratch_bytes = scratch_alloc_size((size_t) aligned_w * 2 * sizeof(uint16_t));
     }
-    return ass_reserve_bitmap(priv, w, h, n, scratch, "composite bitmap");
+
+    if ((uint64_t) w > SIZE_MAX - mask) {
+        ass_frame_limit_exceeded(priv, "composite bitmap");
+        return false;
+    }
+    uint64_t aligned_w = ((uint64_t) w + mask) & ~mask;
+    if (aligned_w > left || (uint64_t) h > left / aligned_w) {
+        ass_frame_limit_exceeded(priv, "composite bitmap");
+        return false;
+    }
+    size_t bm_bytes = (size_t) (aligned_w * (uint64_t) h);
+    if (bm_bytes > left / (size_t) n) {
+        ass_frame_limit_exceeded(priv, "composite bitmap");
+        return false;
+    }
+    size_t retained = (size_t) n * bm_bytes;
+    if (extra_live > left - retained ||
+        scratch_bytes > left - retained - extra_live) {
+        ass_frame_limit_exceeded(priv, "composite bitmap");
+        return false;
+    }
+    priv->frame_memory += retained;
+    return true;
 }
 
 size_t ass_composite_construct(void *key, void *value, void *priv)
@@ -2845,13 +3014,10 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
 
     size_t base_size = sizeof(CompositeHashKey) + sizeof(CompositeHashValue) +
         k->bitmap_count * sizeof(BitmapRef);
-    // The key keeps these bitmap cache entries alive after bitmap_cache evicts them.
-    for (size_t i = 0; i < k->bitmap_count; i++) {
-        if (k->bitmaps[i].bm)
-            base_size += ass_cache_item_size(k->bitmaps[i].bm);
-        if (k->bitmaps[i].bm_o && k->bitmaps[i].bm_o != k->bitmaps[i].bm)
-            base_size += ass_cache_item_size(k->bitmaps[i].bm_o);
-    }
+    base_size = sat_add(base_size, composite_pinned_bitmap_bytes(k));
+    // Leave headroom for CACHE_ITEM_SIZE added by ass_cache_get().
+    if (base_size > SIZE_MAX - 256)
+        base_size = SIZE_MAX - 256;
 
     bool shadow = flags & FILTER_NONZERO_SHADOW;
     bool border = flags & FILTER_NONZERO_BORDER;
@@ -2859,10 +3025,15 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
     int n_border = 1 + (shadow && border);
 
     int bord = ass_be_padding(k->filter.be);
-    if ((n_bm && !reserve_composite(render_priv, &rect, bord,
+    size_t saved_memory = render_priv->frame_memory;
+    if ((n_bm && !reserve_composite(render_priv, &rect,
+                                    blur_bm ? k->filter.be : 0,
                                     blur_bm ? r2x : 0, blur_bm ? r2y : 0, n_fill)) ||
-        (n_bm_o && !reserve_composite(render_priv, &rect_o, bord, r2x, r2y, n_border)))
+        (n_bm_o && !reserve_composite(render_priv, &rect_o, k->filter.be,
+                                      r2x, r2y, n_border))) {
+        render_priv->frame_memory = saved_memory;
         return base_size;
+    }
 
     if (!bord && n_bm == 1) {
         ass_copy_bitmap(&render_priv->engine, &v->bm, last->bm);
@@ -2921,7 +3092,7 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
     ass_synth_blur(&render_priv->engine, &v->bm_o,
                    k->filter.be, r2x, r2y, &state->scratch_buffer);
     if (render_priv->frame_memory_max &&
-        state->scratch_buffer.capacity > SCRATCH_BUFFER_MAX_SIZE) {
+        state->scratch_buffer.capacity > scratch_keep_limit(render_priv)) {
         ass_aligned_free(state->scratch_buffer.buffer);
         state->scratch_buffer = (ASS_ScratchBuffer) {0};
     }
@@ -2951,8 +3122,10 @@ size_t ass_composite_construct(void *key, void *value, void *priv)
     if ((flags & FILTER_FILL_IN_SHADOW) && !(flags & FILTER_FILL_IN_BORDER))
         ass_fix_outline(&v->bm, &v->bm_o);
 
-    return base_size +
-        bitmap_size(&v->bm) + bitmap_size(&v->bm_o) + bitmap_size(&v->bm_s);
+    size_t total_size = sat_add(base_size,
+        sat_add(bitmap_size(&v->bm),
+                sat_add(bitmap_size(&v->bm_o), bitmap_size(&v->bm_s))));
+    return total_size > SIZE_MAX - 256 ? SIZE_MAX - 256 : total_size;
 }
 
 static void add_background(RenderContext *state, EventImages *event_images)
@@ -2972,12 +3145,15 @@ static void add_background(RenderContext *state, EventImages *event_images)
     bottom      = FFMINMAX(bottom, 0, render_priv->height);
     int w = right - left;
     int h = bottom - top;
+    size_t saved_memory = render_priv->frame_memory;
     if (w < 1 || h < 1 ||
         !ass_reserve_bitmap(render_priv, w, h, 1, 0, "background box"))
         return;
     void *nbuffer = ass_aligned_alloc(1, w * h, false);
-    if (!nbuffer)
+    if (!nbuffer) {
+        render_priv->frame_memory = saved_memory;
         return;
+    }
     memset(nbuffer, 0xFF, w * h);
     uint32_t clr = state->c[3];
     ass_apply_fade(&clr, state->fade);
@@ -2986,6 +3162,8 @@ static void add_background(RenderContext *state, EventImages *event_images)
     if (img) {
         img->next = event_images->imgs;
         event_images->imgs = img;
+    } else {
+        render_priv->frame_memory = saved_memory;
     }
 }
 
@@ -3221,12 +3399,8 @@ ass_render_event(RenderContext *state, ASS_Event *event,
 static void check_cache_limits(ASS_Renderer *priv, CacheStore *cache)
 {
     // A refused bitmap is cached blank and a refused font omits text, so
-    // neither may outlive the frame. Clear caches after a limit overrun or
-    // when too many font faces accumulated under a configured memory limit.
-    priv->caches_reset = priv->frame_over_budget ||
-        (priv->frame_memory_max &&
-         (priv->live_faces > FONT_CACHE_MAX ||
-          ass_cache_size(cache->font_cache) > FONT_CACHE_MAX));
+    // neither may outlive an over-budget frame.
+    priv->caches_reset = priv->frame_over_budget;
     if (priv->caches_reset) {
         ass_frame_unref(priv->prev_images_root);
         priv->prev_images_root = NULL;
@@ -3243,6 +3417,8 @@ static void check_cache_limits(ASS_Renderer *priv, CacheStore *cache)
                             cache->glyph_max);
         ass_cache_cut(cache->metrics_cache, cache->glyph_max);
         ass_cache_cut(cache->face_size_metrics_cache, cache->glyph_max);
+        if (priv->frame_memory_max)
+            ass_cache_cut(cache->font_cache, FONT_CACHE_MAX);
     }
     priv->frame_memory = 0;
     priv->frame_over_budget = false;
@@ -3670,7 +3846,7 @@ ASS_Image *ass_render_frame(ASS_Renderer *priv, ASS_Track *track,
 
     // Avoid keeping oversized scratch buffers around forever
     ASS_ScratchBuffer *scratch = &priv->state.scratch_buffer;
-    if (scratch->capacity > SCRATCH_BUFFER_MAX_SIZE) {
+    if (scratch->capacity > scratch_keep_limit(priv)) {
         ass_aligned_free(scratch->buffer);
         *scratch = (ASS_ScratchBuffer) {0};
     }

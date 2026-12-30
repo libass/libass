@@ -16,7 +16,6 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#include <assert.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -25,6 +24,15 @@
 #include <string.h>
 
 #include "ass.h"
+
+#define CHECK(expr)                                                            \
+    do {                                                                       \
+        if (!(expr)) {                                                         \
+            fprintf(stderr, "%s:%d: check failed: %s\n",                       \
+                    __FILE__, __LINE__, #expr);                                \
+            abort();                                                           \
+        }                                                                      \
+    } while (0)
 
 #define TEST_WIDTH 512
 #define TEST_HEIGHT 512
@@ -104,7 +112,7 @@ static uint8_t *build_minimal_ttf(size_t *out_size)
     put_be16(cmap + 42, 0);
 
     /* glyf: gid 0 empty, gid 1 is a 4-point square (0,0)-(800,800) */
-    uint8_t glyf[30] = {0};
+    uint8_t glyf[34] = {0};
     put_be16(glyf + 0, 1);    /* numberOfContours */
     put_be16(glyf + 2, 0);    /* xMin */
     put_be16(glyf + 4, 0);    /* yMin */
@@ -122,13 +130,11 @@ static uint8_t *build_minimal_ttf(size_t *out_size)
     put_be16(glyf + 20, 800);
     put_be16(glyf + 22, 0);
     put_be16(glyf + 24, (uint16_t) -800);
-    /* y deltas: 0, 0, +800, 0 -> wait: need 8 bytes -> expand glyf to 34 */
-    uint8_t glyf_full[34] = {0};
-    memcpy(glyf_full, glyf, 26);
-    put_be16(glyf_full + 26, 0);
-    put_be16(glyf_full + 28, 0);
-    put_be16(glyf_full + 30, 800);
-    put_be16(glyf_full + 32, 0);
+    /* y deltas: 0, 0, +800, 0 */
+    put_be16(glyf + 26, 0);
+    put_be16(glyf + 28, 0);
+    put_be16(glyf + 30, 800);
+    put_be16(glyf + 32, 0);
 
     uint8_t head[54] = {0};
     put_be32(head + 0, 0x00010000);  /* version */
@@ -159,7 +165,7 @@ static uint8_t *build_minimal_ttf(size_t *out_size)
     uint8_t loca[6] = {0};
     put_be16(loca + 0, 0);
     put_be16(loca + 2, 0);
-    put_be16(loca + 4, sizeof(glyf_full) / 2);
+    put_be16(loca + 4, sizeof(glyf) / 2);
 
     uint8_t maxp[32] = {0};
     put_be32(maxp + 0, 0x00010000);
@@ -226,7 +232,7 @@ static uint8_t *build_minimal_ttf(size_t *out_size)
     } tables[] = {
         { "OS/2", os2, sizeof(os2) },
         { "cmap", cmap, sizeof(cmap) },
-        { "glyf", glyf_full, sizeof(glyf_full) },
+        { "glyf", glyf, sizeof(glyf) },
         { "head", head, sizeof(head) },
         { "hhea", hhea, sizeof(hhea) },
         { "hmtx", hmtx, sizeof(hmtx) },
@@ -242,7 +248,7 @@ static uint8_t *build_minimal_ttf(size_t *out_size)
         total += (tables[i].len + 3) & ~(size_t) 3;
 
     uint8_t *buf = calloc(1, total);
-    assert(buf != NULL);
+    CHECK(buf != NULL);
 
     put_be32(buf + 0, 0x00010000);
     put_be16(buf + 4, (uint16_t) n_tables);
@@ -280,7 +286,7 @@ static void env_init(Env *env, int w, int h, bool with_font)
 {
     memset(env, 0, sizeof(*env));
     env->lib = ass_library_init();
-    assert(env->lib != NULL);
+    CHECK(env->lib != NULL);
     ass_set_message_cb(env->lib, msg_cb, &env->msg);
     ass_set_extract_fonts(env->lib, 0);
 
@@ -292,7 +298,7 @@ static void env_init(Env *env, int w, int h, bool with_font)
     }
 
     env->renderer = ass_renderer_init(env->lib);
-    assert(env->renderer != NULL);
+    CHECK(env->renderer != NULL);
     ass_set_storage_size(env->renderer, w, h);
     ass_set_frame_size(env->renderer, w, h);
     ass_set_fonts(env->renderer, NULL, NULL, ASS_FONTPROVIDER_NONE, NULL, 0);
@@ -340,7 +346,7 @@ static size_t unique_image_bytes(ASS_Image *img)
         if (n_seen == cap_seen) {
             cap_seen = cap_seen ? cap_seen * 2 : 64;
             seen = realloc(seen, cap_seen * sizeof(*seen));
-            assert(seen != NULL);
+            CHECK(seen != NULL);
         }
         seen[n_seen++] = cur->bitmap;
         total += (size_t) cur->w * (size_t) cur->h;
@@ -362,7 +368,7 @@ static size_t count_images(ASS_Image *img)
 static ASS_Track *read_script(ASS_Library *lib, const char *script)
 {
     ASS_Track *track = ass_read_memory(lib, (char *) script, strlen(script), NULL);
-    assert(track != NULL);
+    CHECK(track != NULL);
     return track;
 }
 
@@ -372,7 +378,7 @@ static char *make_repeated_events(const char *line, size_t count, const char *ex
     size_t extra_len = extra ? strlen(extra) : 0;
     size_t total = sizeof(SCRIPT_HEADER) + count * line_len + extra_len + 1;
     char *buf = malloc(total);
-    assert(buf != NULL);
+    CHECK(buf != NULL);
 
     char *p = buf;
     memcpy(p, SCRIPT_HEADER, sizeof(SCRIPT_HEADER) - 1);
@@ -403,8 +409,8 @@ static void test_default_unlimited(void)
     ASS_Image *img = ass_render_frame(env.renderer, track, 0, NULL);
     size_t bytes = unique_image_bytes(img);
     /* 24 * 512 * 512 = 6 MiB, all drawn when limit is 0 (default) */
-    assert(bytes >= 6 * MIB);
-    assert(env.msg.limit_warnings == 0);
+    CHECK(bytes >= 6 * MIB);
+    CHECK(env.msg.limit_warnings == 0);
 
     ass_free_track(track);
     free(script);
@@ -421,7 +427,7 @@ static void test_clipped_events_budget(void)
 
     for (size_t t = 0; t < 2; t++) {
         Env env;
-    env_init(&env, TEST_WIDTH, TEST_HEIGHT, false);
+        env_init(&env, TEST_WIDTH, TEST_HEIGHT, false);
         ass_set_frame_memory_limit(env.renderer, budget);
 
         char line[256];
@@ -434,10 +440,10 @@ static void test_clipped_events_budget(void)
 
         ASS_Image *img = ass_render_frame(env.renderer, track, 0, NULL);
         size_t bytes = unique_image_bytes(img);
-        assert(bytes > budget / 4);
-        assert(bytes <= budget);
+        CHECK(bytes > budget / 4);
+        CHECK(bytes <= budget);
         /* Rate-limited to one warning per frame */
-        assert(env.msg.limit_warnings == 1);
+        CHECK(env.msg.limit_warnings == 1);
 
         ass_free_track(track);
         free(script);
@@ -472,7 +478,7 @@ static void test_clip_without_room_omits_event(void)
     for (ASS_Image *cur = img1; cur; cur = cur->next)
         if (cur->w > 0 && cur->h > 0 && (cur->color >> 8) == 0xFF0000u)
             reds1++;
-    assert(reds1 > 0);
+    CHECK(reds1 > 0);
     ass_free_track(t1);
     free(s1);
 
@@ -484,7 +490,7 @@ static void test_clip_without_room_omits_event(void)
     for (ASS_Image *cur = img2; cur; cur = cur->next)
         if (cur->w > 0 && cur->h > 0 && (cur->color >> 8) == 0xFF0000u)
             reds2++;
-    assert(reds2 == 0);
+    CHECK(reds2 == 0);
     ass_free_track(t2);
     free(s2);
 
@@ -506,9 +512,9 @@ static void test_background_boxes_budget(void)
 
     ASS_Image *img = ass_render_frame(env.renderer, track, 0, NULL);
     size_t bytes = unique_image_bytes(img);
-    assert(bytes > budget / 4);
-    assert(bytes <= budget);
-    assert(env.msg.limit_warnings == 1);
+    CHECK(bytes > budget / 4);
+    CHECK(bytes <= budget);
+    CHECK(env.msg.limit_warnings == 1);
 
     ass_free_track(track);
     free(script);
@@ -529,8 +535,8 @@ static void test_blur_scratch_and_extreme_scale(void)
         1, NULL);
     ASS_Track *t_plain = read_script(env.lib, plain);
     ASS_Image *img_plain = ass_render_frame(env.renderer, t_plain, 0, NULL);
-    assert(count_images(img_plain) > 0);
-    assert(env.msg.limit_warnings == 0);
+    CHECK(count_images(img_plain) > 0);
+    CHECK(env.msg.limit_warnings == 0);
     ass_free_track(t_plain);
     free(plain);
 
@@ -541,8 +547,8 @@ static void test_blur_scratch_and_extreme_scale(void)
         1, NULL);
     ASS_Track *t_blur = read_script(env.lib, blurred);
     ASS_Image *img_blur = ass_render_frame(env.renderer, t_blur, 0, NULL);
-    assert(count_images(img_blur) == 0);
-    assert(env.msg.limit_warnings == 1);
+    CHECK(count_images(img_blur) == 0);
+    CHECK(env.msg.limit_warnings == 1);
     ass_free_track(t_blur);
     free(blurred);
 
@@ -564,7 +570,7 @@ static void test_blur_scratch_and_extreme_scale(void)
         "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\blur100\\p1}m 0 0 l 10 0 10 10 0 10\n";
     ASS_Track *t_ext = read_script(env.lib, extreme);
     ASS_Image *img_ext = ass_render_frame(env.renderer, t_ext, 0, NULL);
-    assert(unique_image_bytes(img_ext) <= budget);
+    CHECK(unique_image_bytes(img_ext) <= budget);
     ass_free_track(t_ext);
 
     env_destroy(&env);
@@ -581,7 +587,7 @@ static void test_drawing_token_limit(void)
     const size_t n_pts = 50000;
     size_t cap = sizeof(SCRIPT_HEADER) + 128 + n_pts * 8;
     char *script = malloc(cap);
-    assert(script != NULL);
+    CHECK(script != NULL);
     int pos = snprintf(script, cap,
                        "%sDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\p1}m 0 0 l",
                        SCRIPT_HEADER);
@@ -591,8 +597,8 @@ static void test_drawing_token_limit(void)
 
     ASS_Track *track = read_script(env.lib, script);
     ASS_Image *img = ass_render_frame(env.renderer, track, 0, NULL);
-    assert(count_images(img) == 0);
-    assert(env.msg.limit_warnings == 1);
+    CHECK(count_images(img) == 0);
+    CHECK(env.msg.limit_warnings == 1);
     ass_free_track(track);
     free(script);
 
@@ -603,8 +609,8 @@ static void test_drawing_token_limit(void)
     ASS_Track *t_small = read_script(env.lib, small);
     int changed = 0;
     ASS_Image *img_small = ass_render_frame(env.renderer, t_small, 0, &changed);
-    assert(count_images(img_small) > 0);
-    assert(changed == 2);
+    CHECK(count_images(img_small) > 0);
+    CHECK(changed == 2);
     ass_free_track(t_small);
     free(small);
 
@@ -624,7 +630,7 @@ static void test_event_glyph_limit(void)
         "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\pos(10,10)}A\n";
     size_t cap = sizeof(SCRIPT_HEADER) + 128 + n_glyphs + strlen(ordinary) + 1;
     char *script = malloc(cap);
-    assert(script != NULL);
+    CHECK(script != NULL);
 
     int pos = snprintf(script, cap,
                        "%sDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,",
@@ -635,8 +641,8 @@ static void test_event_glyph_limit(void)
 
     ASS_Track *track = read_script(env.lib, script);
     ASS_Image *img = ass_render_frame(env.renderer, track, 0, NULL);
-    assert(count_images(img) == 1);
-    assert(env.msg.limit_warnings == 1);
+    CHECK(count_images(img) == 1);
+    CHECK(env.msg.limit_warnings == 1);
 
     ass_free_track(track);
     free(script);
@@ -666,26 +672,26 @@ static void test_cache_reset_and_detect_change(void)
     char *fresh_script = make_repeated_events(later, 1, NULL);
     ASS_Track *fresh_track = read_script(fresh.lib, fresh_script);
     size_t expected_bytes = unique_image_bytes(ass_render_frame(fresh.renderer, fresh_track, 2000, NULL));
-    assert(expected_bytes >= 256u * 256u);
+    CHECK(expected_bytes >= 256u * 256u);
     ass_free_track(fresh_track);
     free(fresh_script);
     env_destroy(&fresh);
 
     /* Frame 0 exceeds budget */
     ASS_Image *img0 = ass_render_frame(env.renderer, track, 0, NULL);
-    assert(count_images(img0) > 0);
-    assert(env.msg.limit_warnings == 1);
+    CHECK(count_images(img0) > 0);
+    CHECK(env.msg.limit_warnings == 1);
 
     /* Frame at 2000 ms only has 'later'; must draw cleanly and report detect_change == 2 */
     int changed = 0;
     ASS_Image *img2 = ass_render_frame(env.renderer, track, 2000, &changed);
-    assert(changed == 2);
-    assert(unique_image_bytes(img2) == expected_bytes);
+    CHECK(changed == 2);
+    CHECK(unique_image_bytes(img2) == expected_bytes);
 
     /* Identical frame at 2040 ms reports no change */
     changed = -1;
     ass_render_frame(env.renderer, track, 2040, &changed);
-    assert(changed == 0);
+    CHECK(changed == 0);
 
     ass_free_track(track);
     free(script);
@@ -705,7 +711,7 @@ static void test_font_face_limit(void)
     for (int round = 0; round < 2; round++) {
         size_t cap = sizeof(SCRIPT_HEADER) + 128 + (size_t) counts[round] * 24;
         char *script = malloc(cap);
-        assert(script != NULL);
+        CHECK(script != NULL);
         int pos = snprintf(script, cap,
                            "%sDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,",
                            SCRIPT_HEADER);
@@ -717,11 +723,11 @@ static void test_font_face_limit(void)
         ASS_Track *track = read_script(env.lib, script);
         ASS_Image *img = ass_render_frame(env.renderer, track, 0, NULL);
         if (round == 0) {
-            assert(count_images(img) == 0);
-            assert(env.msg.limit_warnings == 1);
+            CHECK(count_images(img) == 0);
+            CHECK(env.msg.limit_warnings == 1);
         } else {
             /* Earlier faces were cleared before this frame, so 50 new weights succeed */
-            assert(count_images(img) > 0);
+            CHECK(count_images(img) > 0);
         }
         ass_free_track(track);
         free(script);
@@ -753,10 +759,108 @@ static void test_cache_limits_outline_and_metrics(void)
     ASS_Track *track = read_script(env.lib, script);
     for (int t = 0; t < 2000; t += 100) {
         ASS_Image *img = ass_render_frame(env.renderer, track, t, NULL);
-        assert(count_images(img) > 0);
+        CHECK(count_images(img) > 0);
     }
 
     ass_free_track(track);
+    env_destroy(&env);
+}
+
+static void test_drawing_key_string_limit(void)
+{
+    const size_t budget = 1 * MIB;
+    Env env;
+    env_init(&env, TEST_WIDTH, TEST_HEIGHT, false);
+    ass_set_frame_memory_limit(env.renderer, budget);
+
+    /* A 2 MiB drawing string exceeds the 1 MiB limit before outline_key_move() copies it */
+    const size_t pad = 2 * MIB;
+    size_t cap = sizeof(SCRIPT_HEADER) + 128 + pad;
+    char *script = malloc(cap);
+    CHECK(script != NULL);
+    int pos = snprintf(script, cap,
+                       "%sDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\p1}m 0 0",
+                       SCRIPT_HEADER);
+    memset(script + pos, ' ', pad);
+    pos += (int) pad;
+    snprintf(script + pos, cap - (size_t) pos, " l 64 0 64 64 0 64\n");
+
+    ASS_Track *track = read_script(env.lib, script);
+    ASS_Image *img = ass_render_frame(env.renderer, track, 0, NULL);
+    CHECK(count_images(img) == 0);
+    CHECK(env.msg.limit_warnings == 1);
+
+    ass_free_track(track);
+    free(script);
+    env_destroy(&env);
+}
+
+static void test_static_many_fonts_no_change_spam(void)
+{
+    const size_t budget = 16 * MIB;
+    Env env;
+    env_init(&env, TEST_WIDTH, TEST_HEIGHT, true);
+    ass_set_frame_memory_limit(env.renderer, budget);
+
+    /* 80 distinct weights (> 64, <= 128): static frames must still report detect_change == 0 */
+    const int count = 80;
+    size_t cap = sizeof(SCRIPT_HEADER) + 128 + (size_t) count * 24;
+    char *script = malloc(cap);
+    CHECK(script != NULL);
+    int pos = snprintf(script, cap,
+                       "%sDialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,",
+                       SCRIPT_HEADER);
+    for (int i = 0; i < count; i++)
+        pos += snprintf(script + pos, cap - (size_t) pos, "{\\b%d}A", 101 + i);
+    snprintf(script + pos, cap - (size_t) pos, "\n");
+
+    ASS_Track *track = read_script(env.lib, script);
+    CHECK(count_images(ass_render_frame(env.renderer, track, 0, NULL)) > 0);
+    CHECK(env.msg.limit_warnings == 0);
+
+    int changed = -1;
+    CHECK(count_images(ass_render_frame(env.renderer, track, 40, &changed)) > 0);
+    CHECK(changed == 0);
+    changed = -1;
+    CHECK(count_images(ass_render_frame(env.renderer, track, 80, &changed)) > 0);
+    CHECK(changed == 0);
+
+    ass_free_track(track);
+    free(script);
+    env_destroy(&env);
+}
+
+static void test_empty_iclip_survives_prior_over_budget(void)
+{
+    const size_t budget = 4 * MIB;
+    Env env;
+    env_init(&env, TEST_WIDTH, TEST_HEIGHT, false);
+    ass_set_frame_memory_limit(env.renderer, budget);
+
+    const char *filler =
+        "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,"
+        "{\\an7\\pos(0,0)\\clip(m 0 0 l 512 0 512 512 0 512)\\p1}"
+        "m 0 0 l 512 0 512 512 0 512\n";
+    /* Pre-warm a tiny red square with an empty inverse clip, then exhaust budget before it */
+    const char *red_empty_iclip =
+        "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,"
+        "{\\an7\\pos(10,10)\\1c&H0000FF&\\iclip(m 0 0)\\p1}m 0 0 l 16 0 16 16 0 16\n";
+    char *s = make_repeated_events(filler, 15, red_empty_iclip);
+    ASS_Track *t = read_script(env.lib, s);
+    /* Frame at 1500 ms has only red_empty_iclip -> succeeds and caches its 16x16 bitmap */
+    ASS_Image *img1 = ass_render_frame(env.renderer, t, 1500, NULL);
+    CHECK(count_images(img1) > 0);
+    /* Frame at 0 ms runs filler (hits 4 MiB on last fillers) then red_empty_iclip (cached);
+       its valid empty \iclip(m 0 0) must not erase the red square */
+    ASS_Image *img0 = ass_render_frame(env.renderer, t, 0, NULL);
+    size_t reds = 0;
+    for (ASS_Image *cur = img0; cur; cur = cur->next)
+        if (cur->w > 0 && cur->h > 0 && (cur->color >> 8) == 0xFF0000u)
+            reds++;
+    CHECK(reds > 0);
+
+    ass_free_track(t);
+    free(s);
     env_destroy(&env);
 }
 
@@ -768,9 +872,12 @@ int main(void)
     test_background_boxes_budget();
     test_blur_scratch_and_extreme_scale();
     test_drawing_token_limit();
+    test_drawing_key_string_limit();
     test_event_glyph_limit();
     test_cache_reset_and_detect_change();
     test_font_face_limit();
+    test_static_many_fonts_no_change_spam();
+    test_empty_iclip_survives_prior_over_budget();
     test_cache_limits_outline_and_metrics();
     return 0;
 }

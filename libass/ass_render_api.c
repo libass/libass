@@ -224,7 +224,8 @@ void ass_set_frame_memory_limit(ASS_Renderer *render_priv, size_t max_bytes)
         max_segments = FFMIN(max_bytes / (2 * sizeof(struct segment)),
                              RASTERIZER_SEGMENTS_MAX);
         max_segments = FFMAX(max_segments, (size_t) 64);
-        if (render_priv->state.scratch_buffer.capacity > max_bytes) {
+        size_t keep = FFMIN((size_t) SCRATCH_BUFFER_MAX_SIZE, max_bytes / 4);
+        if (render_priv->state.scratch_buffer.capacity > keep) {
             ass_aligned_free(render_priv->state.scratch_buffer.buffer);
             render_priv->state.scratch_buffer = (ASS_ScratchBuffer) {0};
         }

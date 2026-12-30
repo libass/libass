@@ -9,6 +9,7 @@ check_PROGRAMS += test/memory_limits
 TESTS += test/memory_limits$(EXEEXT)
 test_memory_limits_SOURCES = test/memory_limits.c
 test_memory_limits_LDADD = libass/libass.la
+test_memory_limits_LDFLAGS = $(AM_LDFLAGS) -static
 
 if ENABLE_PROFILE
 noinst_PROGRAMS += profile/profile

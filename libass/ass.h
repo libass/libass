@@ -616,6 +616,12 @@ void ass_set_cache_limits(ASS_Renderer *priv, int glyph_max,
  * caches are cleared before the next frame so omitted elements are not
  * cached as blank.
  *
+ * This limit bounds allocations within one frame and is independent of
+ * cross-frame cache retention; call ass_set_cache_limits() as well if you
+ * also want to bound memory retained across frames. Changing this limit
+ * takes effect on subsequent allocations and does not evict already-cached
+ * entries from earlier frames.
+ *
  * Set to 0 (the default) to disable the per-frame memory limit.
  *
  * \param priv renderer handle

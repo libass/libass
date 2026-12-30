@@ -185,9 +185,13 @@ bool ass_outline_to_bitmap(RenderContext *state, Bitmap *bm,
 
     int32_t tile_w = (w + mask) & ~mask;
     int32_t tile_h = (h + mask) & ~mask;
-    if (!ass_reserve_bitmap(render_priv, tile_w, tile_h, 1, 0, "bitmap") ||
-        !ass_alloc_bitmap(&render_priv->engine, bm, tile_w, tile_h, false))
+    size_t saved_memory = render_priv->frame_memory;
+    if (!ass_reserve_bitmap(render_priv, tile_w, tile_h, 1, 0, "bitmap"))
         return false;
+    if (!ass_alloc_bitmap(&render_priv->engine, bm, tile_w, tile_h, false)) {
+        render_priv->frame_memory = saved_memory;
+        return false;
+    }
     bm->left = x_min;
     bm->top  = y_min;
 
@@ -198,6 +202,7 @@ bool ass_outline_to_bitmap(RenderContext *state, Bitmap *bm,
         else
             ass_msg(render_priv->library, MSGL_WARN, "Failed to rasterize glyph!\n");
         ass_free_bitmap(bm);
+        render_priv->frame_memory = saved_memory;
         return false;
     }
 
