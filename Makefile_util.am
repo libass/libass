@@ -5,6 +5,11 @@ test_test_SOURCES = test/test.c
 test_test_LDADD = libass/libass.la
 test_test_LDFLAGS = $(AM_LDFLAGS) $(LIBPNG_LIBS) -static
 
+check_PROGRAMS += test/memory_limits
+TESTS += test/memory_limits$(EXEEXT)
+test_memory_limits_SOURCES = test/memory_limits.c
+test_memory_limits_LDADD = libass/libass.la
+
 if ENABLE_PROFILE
 noinst_PROGRAMS += profile/profile
 endif
