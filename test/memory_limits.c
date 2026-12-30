@@ -470,8 +470,8 @@ static void test_clip_without_room_omits_event(void)
     env_init(&env, TEST_WIDTH, TEST_HEIGHT, false);
     ass_set_frame_memory_limit(env.renderer, budget);
 
-    /* Unclipped small red drawing fits even after filler uses most of the budget */
-    char *s1 = make_repeated_events(filler, 14, red_unclipped);
+    /* Unclipped small red drawing fits in the headroom left after 40 fillers */
+    char *s1 = make_repeated_events(filler, 40, red_unclipped);
     ASS_Track *t1 = read_script(env.lib, s1);
     ASS_Image *img1 = ass_render_frame(env.renderer, t1, 0, NULL);
     size_t reds1 = 0;
@@ -864,6 +864,40 @@ static void test_empty_iclip_survives_prior_over_budget(void)
     env_destroy(&env);
 }
 
+static void test_tiny_limit_and_toggling(void)
+{
+    Env env;
+    env_init(&env, TEST_WIDTH, TEST_HEIGHT, false);
+
+    char *script = make_repeated_events(
+        "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,"
+        "{\\an7\\pos(0,0)\\p1}m 0 0 l 64 0 64 64 0 64\n",
+        1, NULL);
+    ASS_Track *track = read_script(env.lib, script);
+
+    /* 1-byte limit rejects cleanly with a warning */
+    ass_set_frame_memory_limit(env.renderer, 1);
+    CHECK(count_images(ass_render_frame(env.renderer, track, 0, NULL)) == 0);
+    CHECK(env.msg.limit_warnings == 1);
+
+    /* Switching back to 0 (unlimited) resets caches from the over-budget frame and renders */
+    ass_set_frame_memory_limit(env.renderer, 0);
+    int changed = 0;
+    CHECK(count_images(ass_render_frame(env.renderer, track, 0, &changed)) > 0);
+    CHECK(changed == 2);
+
+    /* Re-enabling a reasonable limit renders normally without warning */
+    ass_set_frame_memory_limit(env.renderer, 4 * MIB);
+    changed = -1;
+    CHECK(count_images(ass_render_frame(env.renderer, track, 0, &changed)) > 0);
+    CHECK(changed == 0);
+    CHECK(env.msg.limit_warnings == 1);
+
+    ass_free_track(track);
+    free(script);
+    env_destroy(&env);
+}
+
 int main(void)
 {
     test_default_unlimited();
@@ -878,6 +912,7 @@ int main(void)
     test_font_face_limit();
     test_static_many_fonts_no_change_spam();
     test_empty_iclip_survives_prior_over_budget();
+    test_tiny_limit_and_toggling();
     test_cache_limits_outline_and_metrics();
     return 0;
 }

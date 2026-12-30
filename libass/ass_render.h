@@ -368,8 +368,7 @@ typedef struct {
 
 void ass_frame_limit_exceeded(ASS_Renderer *priv, const char *what);
 bool ass_reserve_memory(ASS_Renderer *priv, size_t size, const char *what);
-bool ass_reserve_bitmap(ASS_Renderer *priv, int64_t w, int64_t h,
-                        int n, int scratch, const char *what);
+bool ass_reserve_bitmap(ASS_Renderer *priv, int64_t w, int64_t h, const char *what);
 void ass_reset_render_context(RenderContext *state, ASS_Style *style);
 void ass_frame_ref(ASS_Image *img);
 void ass_frame_unref(ASS_Image *img);

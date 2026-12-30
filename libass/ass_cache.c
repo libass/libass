@@ -344,7 +344,7 @@ struct cache {
 
     const CacheDesc *desc;
 
-    size_t cache_size;
+    uint64_t cache_size;
     size_t n_items;
 };
 
@@ -456,7 +456,7 @@ bool ass_cache_has(const Cache *cache, void *key)
     return false;
 }
 
-size_t ass_cache_size(const Cache *cache)
+uint64_t ass_cache_size(const Cache *cache)
 {
     return cache->cache_size;
 }

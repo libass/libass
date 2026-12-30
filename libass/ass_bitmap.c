@@ -186,7 +186,7 @@ bool ass_outline_to_bitmap(RenderContext *state, Bitmap *bm,
     int32_t tile_w = (w + mask) & ~mask;
     int32_t tile_h = (h + mask) & ~mask;
     size_t saved_memory = render_priv->frame_memory;
-    if (!ass_reserve_bitmap(render_priv, tile_w, tile_h, 1, 0, "bitmap"))
+    if (!ass_reserve_bitmap(render_priv, tile_w, tile_h, "bitmap"))
         return false;
     if (!ass_alloc_bitmap(&render_priv->engine, bm, tile_w, tile_h, false)) {
         render_priv->frame_memory = saved_memory;
