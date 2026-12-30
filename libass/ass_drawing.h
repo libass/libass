@@ -40,6 +40,7 @@ typedef struct ass_drawing_token {
 } ASS_DrawingToken;
 
 bool ass_drawing_parse(ASS_Outline *outline, ASS_Rect *cbox,
-                       const char *text, ASS_Library *lib);
+                       const char *text, ASS_Library *lib,
+                       size_t max_points, bool *limit_hit);
 
 #endif /* LIBASS_DRAWING_H */

@@ -35,14 +35,22 @@ void ass_outline_clear(ASS_Outline *outline)
 
     outline->n_points = outline->max_points = 0;
     outline->n_segments = outline->max_segments = 0;
+    outline->limit = 0;
+    outline->limit_hit = false;
 }
 
 /*
- * \brief Initialize ASS_Outline and allocate memory
+ * \brief Initialize ASS_Outline and allocate memory with an optional point/segment cap
  */
-bool ass_outline_alloc(ASS_Outline *outline, size_t max_points, size_t max_segments)
+bool ass_outline_alloc_limited(ASS_Outline *outline, size_t max_points, size_t max_segments,
+                               size_t limit)
 {
     assert(max_points && max_segments);
+    if (limit && (max_points > limit || max_segments > limit)) {
+        ass_outline_clear(outline);
+        outline->limit_hit = true;
+        return false;
+    }
     if (max_points > SIZE_MAX / sizeof(ASS_Vector)) {
         ass_outline_clear(outline);
         return false;
@@ -57,7 +65,17 @@ bool ass_outline_alloc(ASS_Outline *outline, size_t max_points, size_t max_segme
     outline->max_points = max_points;
     outline->max_segments = max_segments;
     outline->n_points = outline->n_segments = 0;
+    outline->limit = limit;
+    outline->limit_hit = false;
     return true;
+}
+
+/*
+ * \brief Initialize ASS_Outline and allocate memory
+ */
+bool ass_outline_alloc(ASS_Outline *outline, size_t max_points, size_t max_segments)
+{
+    return ass_outline_alloc_limited(outline, max_points, max_segments, 0);
 }
 
 /*
@@ -284,7 +302,14 @@ bool ass_outline_add_point(ASS_Outline *outline, ASS_Vector pt, char segment)
         return false;
 
     if (outline->n_points >= outline->max_points) {
-        size_t new_size = 2 * outline->max_points;
+        if (outline->limit && outline->max_points >= outline->limit) {
+            outline->limit_hit = true;
+            return false;
+        }
+        size_t new_size = outline->max_points > SIZE_MAX / 2 ?
+            SIZE_MAX : 2 * outline->max_points;
+        if (outline->limit)
+            new_size = FFMIN(new_size, outline->limit);
         if (!ASS_REALLOC_ARRAY(outline->points, new_size))
             return false;
         outline->max_points = new_size;
@@ -303,7 +328,14 @@ bool ass_outline_add_segment(ASS_Outline *outline, char segment)
 {
     assert(outline->max_segments);
     if (outline->n_segments >= outline->max_segments) {
-        size_t new_size = 2 * outline->max_segments;
+        if (outline->limit && outline->max_segments >= outline->limit) {
+            outline->limit_hit = true;
+            return false;
+        }
+        size_t new_size = outline->max_segments > SIZE_MAX / 2 ?
+            SIZE_MAX : 2 * outline->max_segments;
+        if (outline->limit)
+            new_size = FFMIN(new_size, outline->limit);
         if (!ASS_REALLOC_ARRAY(outline->segments, new_size))
             return false;
         outline->max_segments = new_size;
@@ -1487,10 +1519,11 @@ static bool close_contour(StrokerState *str, int dir)
  * \return false on allocation failure
  */
 bool ass_outline_stroke(ASS_Outline *result, ASS_Outline *result1,
-                        const ASS_Outline *path, int xbord, int ybord, int eps)
+                        const ASS_Outline *path, int xbord, int ybord, int eps,
+                        size_t max_points)
 {
-    ass_outline_alloc(result,  2 * path->n_points, 2 * path->n_segments);
-    ass_outline_alloc(result1, 2 * path->n_points, 2 * path->n_segments);
+    ass_outline_alloc_limited(result,  2 * path->n_points, 2 * path->n_segments, max_points);
+    ass_outline_alloc_limited(result1, 2 * path->n_points, 2 * path->n_segments, max_points);
     if (!result->max_points || !result1->max_points)
         return false;
 

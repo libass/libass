@@ -79,12 +79,16 @@ enum {
 typedef struct {
     size_t n_points, max_points;
     size_t n_segments, max_segments;
+    size_t limit;
+    bool limit_hit;
     ASS_Vector *points;
     char *segments;
 } ASS_Outline;
 
 // outline point coordinates should always be in [-OUTLINE_MAX, +OUTLINE_MAX] range
 #define OUTLINE_MAX  (((int32_t) 1 << 28) - 1)
+// maximum points or segments in a single outline when a memory limit is active
+#define OUTLINE_POINTS_MAX (4 * 1024 * 1024)
 // cubic spline splitting requires 8 * OUTLINE_MAX + 4 <= INT32_MAX
 
 // well-defined for the whole int32_t range, unlike abs()-based checks
@@ -95,6 +99,8 @@ static inline bool vec_in_range(ASS_Vector pt, int32_t lim)
 
 void ass_outline_clear(ASS_Outline *outline);
 bool ass_outline_alloc(ASS_Outline *outline, size_t n_points, size_t n_segments);
+bool ass_outline_alloc_limited(ASS_Outline *outline, size_t n_points, size_t n_segments,
+                               size_t limit);
 void ass_outline_free(ASS_Outline *outline);
 
 // expects preallocated outline and works inplace
@@ -126,7 +132,8 @@ void ass_outline_update_cbox(const ASS_Outline *outline, ASS_Rect *cbox);
 
 // creates new outlines for the results (positive and negative offset outlines)
 bool ass_outline_stroke(ASS_Outline *result, ASS_Outline *result1,
-                        const ASS_Outline *path, int xbord, int ybord, int eps);
+                        const ASS_Outline *path, int xbord, int ybord, int eps,
+                        size_t max_points);
 
 
 #endif /* LIBASS_OUTLINE_H */

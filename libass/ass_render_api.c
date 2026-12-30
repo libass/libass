@@ -215,6 +215,23 @@ void ass_set_cache_limits(ASS_Renderer *render_priv, int glyph_max,
     render_priv->cache.outline_max_size = outline_cache;
 }
 
+void ass_set_frame_memory_limit(ASS_Renderer *render_priv, size_t max_bytes)
+{
+    render_priv->frame_memory_max = max_bytes;
+
+    size_t max_segments = 0;
+    if (max_bytes) {
+        max_segments = FFMIN(max_bytes / (2 * sizeof(struct segment)),
+                             RASTERIZER_SEGMENTS_MAX);
+        max_segments = FFMAX(max_segments, (size_t) 64);
+        if (render_priv->state.scratch_buffer.capacity > max_bytes) {
+            ass_aligned_free(render_priv->state.scratch_buffer.buffer);
+            render_priv->state.scratch_buffer = (ASS_ScratchBuffer) {0};
+        }
+    }
+    ass_rasterizer_set_limit(&render_priv->state.rasterizer, max_segments);
+}
+
 ASS_FontProvider *
 ass_create_font_provider(ASS_Renderer *priv, ASS_FontProviderFuncs *funcs,
                          void *data)

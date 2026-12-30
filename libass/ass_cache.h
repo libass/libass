@@ -100,7 +100,10 @@ typedef struct
 
 Cache *ass_cache_create(const CacheDesc *desc);
 void *ass_cache_get(Cache *cache, void *key, void *priv);
+bool ass_cache_has(const Cache *cache, void *key);
+size_t ass_cache_size(const Cache *cache);
 size_t ass_cache_item_size(void *value);
+size_t ass_cache_entry_size(const Cache *cache);
 void *ass_cache_key(void *value);
 void ass_cache_inc_ref(void *value);
 void ass_cache_dec_ref(void *value);

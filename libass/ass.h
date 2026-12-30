@@ -607,6 +607,23 @@ void ass_set_cache_limits(ASS_Renderer *priv, int glyph_max,
                           int bitmap_max_size);
 
 /**
+ * \brief Set a per-frame memory limit for rendering.
+ * When set to a non-zero value, libass bounds memory allocated during a
+ * single ass_render_frame() call, covering bitmaps (including blur padding
+ * and scratch buffers), outlines, composite cache keys, output image lists,
+ * rasterizer segment buffers, per-event glyphs, and open font faces.
+ * Elements that would exceed the limit are omitted with a warning, and
+ * caches are cleared before the next frame so omitted elements are not
+ * cached as blank.
+ *
+ * Set to 0 (the default) to disable the per-frame memory limit.
+ *
+ * \param priv renderer handle
+ * \param max_bytes maximum memory in bytes per frame, or 0 for unlimited
+ */
+void ass_set_frame_memory_limit(ASS_Renderer *priv, size_t max_bytes);
+
+/**
  * \brief Render a frame, producing a list of ASS_Image.
  * \param priv renderer handle
  * \param track subtitle track

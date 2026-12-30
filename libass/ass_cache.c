@@ -445,10 +445,31 @@ void *ass_cache_get(Cache *cache, void *key, void *priv)
     return value;
 }
 
+bool ass_cache_has(const Cache *cache, void *key)
+{
+    const CacheDesc *desc = cache->desc;
+    size_t key_offs = CACHE_ITEM_SIZE + align_cache(desc->value_size);
+    unsigned bucket = desc->hash_func(key, ASS_HASH_INIT) % CACHE_BUCKETS;
+    for (CacheItem *item = cache->map[bucket]; item; item = item->next)
+        if (desc->compare_func(key, (char *) item + key_offs))
+            return true;
+    return false;
+}
+
+size_t ass_cache_size(const Cache *cache)
+{
+    return cache->cache_size;
+}
+
 size_t ass_cache_item_size(void *value)
 {
     CacheItem *item = value_to_item(value);
     return item->size + (item->size == 1 ? 0 : CACHE_ITEM_SIZE);
+}
+
+size_t ass_cache_entry_size(const Cache *cache)
+{
+    return CACHE_ITEM_SIZE + align_cache(cache->desc->value_size) + cache->desc->key_size;
 }
 
 void *ass_cache_key(void *value)
