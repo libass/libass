@@ -165,6 +165,39 @@ static void find_best_method(BlurMethod *blur, double r2)
         blur->coeff[i] = (int) (0x10000 * mu[i] + 0.5);
 }
 
+static bool compute_blur_size(const BlurMethod *blur_x, const BlurMethod *blur_y,
+                              int64_t *w, int64_t *h)
+{
+    if (*w <= 0 || *h <= 0 ||
+        blur_x->level < 0 || blur_x->level > 25 ||
+        blur_y->level < 0 || blur_y->level > 25)
+        return false;
+
+    int64_t offset_x = ((int64_t) (2 * blur_x->radius + 9) << blur_x->level) - 5;
+    int64_t offset_y = ((int64_t) (2 * blur_y->radius + 9) << blur_y->level) - 5;
+    if (*w > INT64_MAX - offset_x || *h > INT64_MAX - offset_y)
+        return false;
+
+    *w = ((*w + offset_x) & ~(((int64_t) 1 << blur_x->level) - 1)) - 4;
+    *h = ((*h + offset_y) & ~(((int64_t) 1 << blur_y->level) - 1)) - 4;
+    return *w > 0 && *h > 0;
+}
+
+bool ass_gaussian_blur_size(double r2x, double r2y, int64_t *w, int64_t *h)
+{
+    if (!isfinite(r2x) || !isfinite(r2y) || r2x < 0 || r2y < 0)
+        return false;
+
+    BlurMethod blur_x, blur_y;
+    find_best_method(&blur_x, r2x);
+    if (r2y == r2x)
+        memcpy(&blur_y, &blur_x, sizeof(blur_y));
+    else
+        find_best_method(&blur_y, r2y);
+
+    return compute_blur_size(&blur_x, &blur_y, w, h);
+}
+
 /**
  * \brief Perform approximate gaussian blur
  * \param r2x in: desired standard deviation along X axis squared
@@ -173,17 +206,24 @@ static void find_best_method(BlurMethod *blur, double r2)
 bool ass_gaussian_blur(const BitmapEngine *engine, Bitmap *bm,
                        double r2x, double r2y, ASS_ScratchBuffer *scratch)
 {
+    if (!isfinite(r2x) || !isfinite(r2y) || r2x < 0 || r2y < 0)
+        return false;
+
     BlurMethod blur_x, blur_y;
     find_best_method(&blur_x, r2x);
     if (r2y == r2x)
         memcpy(&blur_y, &blur_x, sizeof(blur_y));
-    else find_best_method(&blur_y, r2y);
+    else
+        find_best_method(&blur_y, r2y);
+
+    int64_t end_w64 = bm->w, end_h64 = bm->h;
+    if (!compute_blur_size(&blur_x, &blur_y, &end_w64, &end_h64) ||
+        end_w64 > INT32_MAX || end_h64 > INT32_MAX)
+        return false;
 
     uint32_t w = bm->w, h = bm->h;
-    int offset_x = ((2 * blur_x.radius + 9) << blur_x.level) - 5;
-    int offset_y = ((2 * blur_y.radius + 9) << blur_y.level) - 5;
-    uint32_t end_w = ((w + offset_x) & ~((1 << blur_x.level) - 1)) - 4;
-    uint32_t end_h = ((h + offset_y) & ~((1 << blur_y.level) - 1)) - 4;
+    uint32_t end_w = end_w64;
+    uint32_t end_h = end_h64;
 
     const int stripe_width = 1 << (engine->align_order - 1);
     uint64_t size = (((uint64_t) end_w + stripe_width - 1) & ~(stripe_width - 1)) * end_h;
