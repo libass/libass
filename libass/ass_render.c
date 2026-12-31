@@ -1589,12 +1589,15 @@ static void measure_text_on_eol(RenderContext *state, double scale, int cur_line
     text_info->height += scale * max_asc + scale * max_desc;
     // For *VSFilter compatibility do biased rounding on max_border*
     // https://github.com/Cyberbeing/xy-VSFilter/blob/xy_sub_filter_rc4@%7B2020-05-17%7D/src/subtitles/RTS.cpp#L1465
-    text_info->border_bottom = (int) (state->border_scale_y * max_border_y + 0.5);
+    // dtoi32() matches the x86 result of VSFilter's plain cast for
+    // out-of-range (including inf/NaN) border sizes
+    text_info->border_bottom =
+        dtoi32(state->border_scale_y * max_border_y + 0.5);
     if (cur_line == 0)
         text_info->border_top = text_info->border_bottom;
     // VSFilter takes max \bordx into account for collision, even if far from edge
     text_info->border_x = FFMAX(text_info->border_x,
-            (int) (state->border_scale_x * max_border_x + 0.5));
+            dtoi32(state->border_scale_x * max_border_x + 0.5));
 }
 
 
@@ -2765,10 +2768,12 @@ static void add_background(RenderContext *state, EventImages *event_images)
         lround(state->shadow_x * state->border_scale_x) : 0;
     int size_y = state->shadow_y > 0 ?
         lround(state->shadow_y * state->border_scale_y) : 0;
-    int left    = event_images->left - size_x;
-    int top     = event_images->top  - size_y;
-    int right   = event_images->left + event_images->width  + size_x;
-    int bottom  = event_images->top  + event_images->height + size_y;
+    int left    = event_images->left - (uint32_t) size_x;
+    int top     = event_images->top  - (uint32_t) size_y;
+    int right   = event_images->left + (uint32_t) event_images->width
+                  + (uint32_t) size_x;
+    int bottom  = event_images->top  + (uint32_t) event_images->height
+                  + (uint32_t) size_y;
     left        = FFMINMAX(left,   0, render_priv->width);
     top         = FFMINMAX(top,    0, render_priv->height);
     right       = FFMINMAX(right,  0, render_priv->width);
@@ -2995,14 +3000,19 @@ ass_render_event(RenderContext *state, ASS_Event *event,
     memset(event_images, 0, sizeof(*event_images));
     // VSFilter does *not* shift lines with a border > margin to be within the
     // frame, so negative values for top and left may occur
-    event_images->top = device_y - text_info->lines[0].asc - text_info->border_top;
-    event_images->height =
-        text_info->height + text_info->border_bottom + text_info->border_top;
+    // Wrap explicitly: a wrapped (INT32_MIN) border must not overflow
+    // the derived geometry
+    event_images->top = dtoi32(device_y - text_info->lines[0].asc)
+                        - (uint32_t) text_info->border_top;
+    event_images->height = dtoi32(text_info->height)
+                           + (uint32_t) text_info->border_bottom
+                           + (uint32_t) text_info->border_top;
     event_images->left =
-        (device_x + bbox.x_min) * render_priv->par_scale_x - text_info->border_x + 0.5;
+        dtoi32((device_x + bbox.x_min) * render_priv->par_scale_x + 0.5)
+        - (uint32_t) text_info->border_x;
     event_images->width =
-        (bbox.x_max - bbox.x_min) * render_priv->par_scale_x
-        + 2 * text_info->border_x + 0.5;
+        dtoi32((bbox.x_max - bbox.x_min) * render_priv->par_scale_x + 0.5)
+        + 2u * (uint32_t) text_info->border_x;
     event_images->detect_collisions = state->detect_collisions;
     event_images->shift_direction = (valign == VALIGN_SUB) ? -1 : 1;
     event_images->event = event;
@@ -3169,7 +3179,7 @@ shift_event(ASS_Renderer *render_priv, EventImages *ei, int shift)
         }
         cur = cur->next;
     }
-    ei->top += shift;
+    ei->top += (uint32_t) shift;
 }
 
 // dir: 1 - move down
@@ -3181,20 +3191,22 @@ static int fit_rect(Rect *s, Rect *fixed, int *cnt, int dir)
 
     if (dir == 1)               // move down
         for (i = 0; i < *cnt; ++i) {
-            if (s->y1 + shift <= fixed[i].y0 || s->y0 + shift >= fixed[i].y1 ||
+            if (s->y1 + (uint32_t) shift <= fixed[i].y0 ||
+                s->y0 + (uint32_t) shift >= fixed[i].y1 ||
                 s->x1 <= fixed[i].x0 || s->x0 >= fixed[i].x1)
                 continue;
-            shift = fixed[i].y1 - s->y0;
+            shift = fixed[i].y1 - (uint32_t) s->y0;
     } else                      // dir == -1, move up
         for (i = *cnt - 1; i >= 0; --i) {
-            if (s->y1 + shift <= fixed[i].y0 || s->y0 + shift >= fixed[i].y1 ||
+            if (s->y1 + (uint32_t) shift <= fixed[i].y0 ||
+                s->y0 + (uint32_t) shift >= fixed[i].y1 ||
                 s->x1 <= fixed[i].x0 || s->x0 >= fixed[i].x1)
                 continue;
-            shift = fixed[i].y0 - s->y1;
+            shift = fixed[i].y0 - (uint32_t) s->y1;
         }
 
-    fixed[*cnt].y0 = s->y0 + shift;
-    fixed[*cnt].y1 = s->y1 + shift;
+    fixed[*cnt].y0 = s->y0 + (uint32_t) shift;
+    fixed[*cnt].y1 = s->y1 + (uint32_t) shift;
     fixed[*cnt].x0 = s->x0;
     fixed[*cnt].x1 = s->x1;
     (*cnt)++;
@@ -3224,9 +3236,9 @@ fix_collisions(ASS_Renderer *render_priv, EventImages *imgs, int cnt)
         if (priv && priv->height > 0) { // it's a fixed event
             Rect s;
             s.y0 = priv->top;
-            s.y1 = priv->top + priv->height;
+            s.y1 = priv->top + (uint32_t) priv->height;
             s.x0 = priv->left;
-            s.x1 = priv->left + priv->width;
+            s.x1 = priv->left + (uint32_t) priv->width;
             if (priv->height != imgs[i].height) {       // no, it's not
                 ass_msg(render_priv->library, MSGL_WARN,
                         "Event height has changed");
@@ -3244,11 +3256,11 @@ fix_collisions(ASS_Renderer *render_priv, EventImages *imgs, int cnt)
                 }
             if (priv->height > 0) {     // still a fixed event
                 used[cnt_used].y0 = priv->top;
-                used[cnt_used].y1 = priv->top + priv->height;
+                used[cnt_used].y1 = priv->top + (uint32_t) priv->height;
                 used[cnt_used].x0 = priv->left;
-                used[cnt_used].x1 = priv->left + priv->width;
+                used[cnt_used].x1 = priv->left + (uint32_t) priv->width;
                 cnt_used++;
-                shift_event(render_priv, imgs + i, priv->top - imgs[i].top);
+                shift_event(render_priv, imgs + i, priv->top - (uint32_t) imgs[i].top);
             }
         }
     }
@@ -3264,9 +3276,9 @@ fix_collisions(ASS_Renderer *render_priv, EventImages *imgs, int cnt)
             int shift;
             Rect s;
             s.y0 = imgs[i].top;
-            s.y1 = imgs[i].top + imgs[i].height;
+            s.y1 = imgs[i].top + (uint32_t) imgs[i].height;
             s.x0 = imgs[i].left;
-            s.x1 = imgs[i].left + imgs[i].width;
+            s.x1 = imgs[i].left + (uint32_t) imgs[i].width;
             shift = fit_rect(&s, used, &cnt_used, imgs[i].shift_direction);
             if (shift)
                 shift_event(render_priv, imgs + i, shift);
