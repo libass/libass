@@ -2116,7 +2116,10 @@ static bool parse_events(RenderContext *state, ASS_Event *event)
         if (drawing_text.str) {
             info->drawing_text = drawing_text;
             info->drawing_scale = state->drawing_scale;
-            info->drawing_pbo = state->pbo;
+            // get_outline_glyph() converts this to 26.6, so clamp it to the
+            // outline coordinate range to keep that conversion in range
+            info->drawing_pbo = FFMINMAX(state->pbo,
+                                         -(OUTLINE_MAX / 64), OUTLINE_MAX / 64);
         }
 
         // Fill glyph information
