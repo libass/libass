@@ -345,7 +345,17 @@ static uint32_t parse_color_header(char *str)
 static char parse_bool(char *str)
 {
     skip_spaces(&str);
-    return !ass_strncasecmp(str, "yes", 3) || strtol(str, NULL, 10) > 0;
+    if (!ass_strncasecmp(str, "yes", 3)) {
+        str += 3;
+        skip_spaces(&str);
+        return *str == '\0' || *str == '\r';
+    }
+    char *end;
+    long value = strtol(str, &end, 10);
+    if (end == str)
+        return 0;
+    skip_spaces(&end);
+    return (*end == '\0' || *end == '\r') && value > 0;
 }
 
 static int parse_ycbcr_matrix(char *str)
