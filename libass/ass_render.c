@@ -2852,7 +2852,7 @@ ass_render_event(RenderContext *state, ASS_Event *event,
 
     // calculate max length of a line
     double max_text_width =
-        x2scr_right(state, render_priv->track->PlayResX - MarginR) -
+        x2scr_right(state, (double) render_priv->track->PlayResX - MarginR) -
         x2scr_left(state, MarginL);
 
     // wrap lines
@@ -2934,7 +2934,7 @@ ass_render_event(RenderContext *state, ASS_Event *event,
                        "Invalid valign, assuming 0 (subtitle)");
             scr_bottom =
                 y2scr_sub(state,
-                          render_priv->track->PlayResY - MarginV);
+                          (double) render_priv->track->PlayResY - MarginV);
             scr_top = y2scr_top(state, 0); //xxx not always 0?
             device_y = scr_bottom + (scr_top - scr_bottom) * line_pos / 100.0;
             device_y -= text_info->height;
